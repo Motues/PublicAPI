@@ -13,6 +13,10 @@ const MAX_NAME_LENGTH = 256;
 const MAX_COLORS = 10;
 /** 同时进行的外部头像探测数量上限；超过时直接回退本地生成，避免拖垮事件循环 */
 const MAX_UPSTREAM_PROBES = 8;
+/** 探测上游是否存在头像时使用的默认头像参数：无头像返回 404 */
+const PROBE_DEFAULT_PARAM = '404';
+/** 命中上游头像后重定向时使用的默认头像样式 */
+const REDIRECT_DEFAULT_PARAM = 'retro';
 
 let upstreamProbes = 0;
 
@@ -43,14 +47,27 @@ const parseColors = (value: string | undefined): string[] => {
 const sanitizeForLog = (value: string): string =>
   value.replace(/[\r\n\t]/g, ' ').slice(0, MAX_NAME_LENGTH);
 
-const probeUpstream = async (url: string): Promise<Response> => {
+/**
+ * 探测上游是否存在真实头像。
+ *
+ * 不再依赖 `avatar-from` / `x-avatar-from` 响应头判断「是否为默认头像」：
+ * - cravatar.cn 现在 302 到 cravatar.com（Go 引擎），响应头里已没有 `avatar-from`；
+ * - weavatar 的 `x-avatar-from` 现在表示头像来源（如 `qq`），无头像时同样会返回 `weavatar`。
+ * 改用 Gravatar 兼容的 `d=404` 参数：无头像返回 404，有头像返回 200。
+ */
+const probeUpstream = async (url: string): Promise<boolean> => {
   upstreamProbes += 1;
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       method: 'HEAD',
       redirect: 'follow',
       signal: AbortSignal.timeout(5000),
     });
+    if (!response.ok) {
+      return false;
+    }
+    // 少数 CDN 会用 200 + HTML 错误页兜底 404，再用 Content-Type 收一层
+    return (response.headers.get('content-type') ?? '').toLowerCase().startsWith('image/');
   } finally {
     upstreamProbes -= 1;
   }
@@ -80,23 +97,20 @@ export const getAvatarData = async (c: Context) => {
 
   logger.info(`Name: ${sanitizeForLog(name)}, Mode: ${mode}`, 'Avatar');
 
-  // 混合模式：先探测 Weavatar，再探测 Cravatar；失败/繁忙时回退本地生成
+  // 混合模式：先探测 Weavatar，再探测 Cravatar；不存在/繁忙时回退本地生成
   if (mode !== 'generate' && upstreamProbes < MAX_UPSTREAM_PROBES) {
     try {
       const emailHash = encodeURIComponent(name.trim().toLowerCase());
-      const cravatarUrl = `https://cravatar.cn/avatar/${emailHash}?s=${size}&d=retro`;
-      const weavatarUrl = `https://weavatar.com/avatar/${emailHash}?s=${size}&d=retro`;
+      const upstreams = [
+        `https://weavatar.com/avatar/${emailHash}?s=${size}`,
+        `https://cravatar.cn/avatar/${emailHash}?s=${size}`,
+      ];
 
-      // 检查 weavatar 是否存在
-      const weavatarResponse = await probeUpstream(weavatarUrl);
-      if (weavatarResponse.ok && weavatarResponse.headers.get('x-avatar-from') !== 'weavatar') {
-        return c.redirect(weavatarUrl);
-      }
-
-      // 检查 cravatar 是否存在
-      const cravatarResponse = await probeUpstream(cravatarUrl);
-      if (cravatarResponse.ok && cravatarResponse.headers.get('avatar-from') !== 'default') {
-        return c.redirect(cravatarUrl);
+      for (const upstreamUrl of upstreams) {
+        // 探测用 d=404（不存在即 404），真正重定向时再换成默认头像样式
+        if (await probeUpstream(`${upstreamUrl}&d=${PROBE_DEFAULT_PARAM}`)) {
+          return c.redirect(`${upstreamUrl}&d=${REDIRECT_DEFAULT_PARAM}`);
+        }
       }
     } catch (err) {
       logger.error('Gravatar fetch error:', err, 'Avatar');
