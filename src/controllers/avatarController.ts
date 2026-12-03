@@ -17,8 +17,15 @@ const MAX_UPSTREAM_PROBES = 8;
 const PROBE_DEFAULT_PARAM = '404';
 /** 命中上游头像后重定向时使用的默认头像样式 */
 const REDIRECT_DEFAULT_PARAM = 'retro';
+/** 哨兵哈希（全 0，实际不存在对应头像）：用于验证上游是否真的支持 d=404 */
+const SANITY_HASH = '0'.repeat(32);
+/** 哨兵探测结果的缓存时长（毫秒），避免每次请求都多打一次上游 */
+const SANITY_TTL_MS = 10 * 60 * 1000;
 
 let upstreamProbes = 0;
+
+/** 各镜像源是否支持 d=404 的探测结果缓存 */
+const defaultParamSupport = new Map<string, { supported: boolean; checkedAt: number }>();
 
 const parseSize = (value: string | undefined): number => {
   const parsed = Number.parseInt(value ?? '', 10);
@@ -73,6 +80,54 @@ const probeUpstream = async (url: string): Promise<boolean> => {
   }
 };
 
+/** 哨兵探测的判定结果：支持 / 不支持 / 无法判定 */
+type Default404Support = 'yes' | 'no' | 'unknown';
+
+/**
+ * 校验上游是否真的支持 `d=404`。
+ *
+ * 部分镜像源的 CDN 会忽略 `d` 参数，有没有头像都回 200 + 默认底图；
+ * 这时「200 即自定义头像」就会把默认底图当成真头像，永远重定向、本地生成失效。
+ * 用必然不存在的哨兵哈希试一次：404 才算支持，200 + 图片算不支持。
+ */
+const detectDefault404Support = async (origin: string): Promise<Default404Support> => {
+  try {
+    const response = await fetch(`${origin}/avatar/${SANITY_HASH}?s=64&d=${PROBE_DEFAULT_PARAM}`, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.status === 404) {
+      return 'yes';
+    }
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (response.ok && contentType.startsWith('image/')) {
+      return 'no';
+    }
+  } catch {
+    // 网络异常/超时：无法判定
+  }
+  return 'unknown';
+};
+
+/** 判定上游对 `d=404` 的支持情况；能判定的结果按源缓存 10 分钟 */
+const upstreamSupportsDefault404 = async (origin: string): Promise<boolean> => {
+  const cached = defaultParamSupport.get(origin);
+  if (cached && Date.now() - cached.checkedAt < SANITY_TTL_MS) {
+    return cached.supported;
+  }
+
+  const verdict = await detectDefault404Support(origin);
+  if (verdict === 'unknown') {
+    // 无法判定时保持原有行为，避免哨兵偶发失败导致真实头像被误判
+    return true;
+  }
+
+  const supported = verdict === 'yes';
+  defaultParamSupport.set(origin, { supported, checkedAt: Date.now() });
+  return supported;
+};
+
 export const getAvatarData = async (c: Context) => {
   const rawName = c.req.query('name');
   const name = (rawName ?? '').trim() || 'Maria Mitchell';
@@ -107,10 +162,24 @@ export const getAvatarData = async (c: Context) => {
       ];
 
       for (const upstreamUrl of upstreams) {
-        // 探测用 d=404（不存在即 404），真正重定向时再换成默认头像样式
-        if (await probeUpstream(`${upstreamUrl}&d=${PROBE_DEFAULT_PARAM}`)) {
-          return c.redirect(`${upstreamUrl}&d=${REDIRECT_DEFAULT_PARAM}`);
+        const origin = new URL(upstreamUrl).origin;
+
+        // 两个探测并行：头像是否存在（d=404）、上游是否真的认 d=404
+        const [hasAvatar, supportsDefault404] = await Promise.all([
+          // 探测用 d=404（不存在即 404），真正重定向时再换成默认头像样式
+          probeUpstream(`${upstreamUrl}&d=${PROBE_DEFAULT_PARAM}`),
+          upstreamSupportsDefault404(origin),
+        ]);
+
+        if (!hasAvatar) {
+          continue;
         }
+        if (!supportsDefault404) {
+          logger.debug(`[${origin}] 不识别 d=404，跳过以避免把默认底图当成真头像`, 'Avatar');
+          continue;
+        }
+
+        return c.redirect(`${upstreamUrl}&d=${REDIRECT_DEFAULT_PARAM}`);
       }
     } catch (err) {
       logger.error('Gravatar fetch error:', err, 'Avatar');
