@@ -1,5 +1,34 @@
 import os from 'os';
 import fs from 'fs';
+import { fileURLToPath } from 'node:url';
+
+/** package.json 读取失败时使用的兜底版本号 */
+const FALLBACK_VERSION = '0.0.0';
+
+let cachedVersion: string | undefined;
+
+/**
+ * 读取 package.json 里的版本号。
+ *
+ * 源码（src/utils）与构建产物（dist/utils）都位于项目根目录下两层，
+ * `../../package.json` 在开发与生产环境都能解析到；读取失败时回退到 0.0.0。
+ */
+export function getAppVersion(): string {
+  if (cachedVersion !== undefined) {
+    return cachedVersion;
+  }
+
+  try {
+    const pkgPath = fileURLToPath(new URL('../../package.json', import.meta.url));
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: unknown };
+    const version = typeof pkg.version === 'string' ? pkg.version.trim() : '';
+    cachedVersion = version || FALLBACK_VERSION;
+  } catch {
+    cachedVersion = FALLBACK_VERSION;
+  }
+
+  return cachedVersion;
+}
 
 export function getSimpleOSName(): string {
   const platform = os.platform();

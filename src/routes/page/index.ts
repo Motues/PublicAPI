@@ -1,12 +1,20 @@
 import { getStats } from '../../utils/middleware/counter.js';
 import { config } from '../../utils/config.js';
 import { loadServices, loadSiteConfig } from '../../utils/dataLoader.js';
-import { getSystemInfo } from '../../utils/systemInfo.js';
+import { getAppVersion, getSystemInfo } from '../../utils/systemInfo.js';
 import { escapeHtml, jsonForScript } from '../../utils/html.js';
 
 const osName = getSystemInfo().osName || 'Unknown OS';
+const RELEASES_URL = 'https://github.com/Motues/PublicAPI/releases';
+/** 当前版本对应的 GitHub Release 地址；取不到版本时回退到 latest */
+const getReleaseUrl = (version: string): string =>
+  version === '0.0.0' ? `${RELEASES_URL}/latest` : `${RELEASES_URL}/tag/v${version}`;
+
 export const indexPage = async (c) => {
   const stats = await getStats();
+  const appVersion = getAppVersion();
+  const releaseUrl = getReleaseUrl(appVersion);
+  const versionLabel = appVersion === '0.0.0' ? 'unknown' : `v${appVersion}`;
   const currentTime = new Date().toLocaleString('zh-CN', { hourCycle: 'h23', timeZone: 'Asia/Shanghai' });
   const currentYear = new Date().getFullYear();
   const services = loadServices(), siteConfig = loadSiteConfig();
@@ -91,6 +99,8 @@ export const indexPage = async (c) => {
         .stats-info .stats-row {display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 14px; }
         .stats-label::before { content: "> "; color: var(--accent-color); font-weight: bold; }
         .stats-value b { color: var(--badge-text); background: var(--badge-bg); padding: 0 6px; border-radius: 2px; }
+        .version-link { color: var(--accent-color); text-decoration: none; border-bottom: 1px dashed var(--accent-color); }
+        .version-link:hover { border-bottom-style: solid; }
         .footer { margin-top: 25px; padding: 15px; border: 1px solid var(--border-color); text-align: center; font-size: 12px; color: var(--muted-color); }
         .footer a { color: var(--text-color); text-decoration: none; font-weight: bold; border-bottom: 1px solid var(--line-color); padding: 0 2px; transition: 0.2s; }
         .footer a:hover { color: var(--hover-text); background-color: var(--hover-bg); border-bottom-color: var(--hover-bg); }
@@ -119,6 +129,7 @@ export const indexPage = async (c) => {
           </div>
           <div>操作系统: <span style="float:right">${escapeHtml(osName)}</span></div>
           <div>运行框架: <span style="float:right">Node.js / Hono</span></div>
+          <div>当前版本: <span style="float:right"><a class="version-link" href="${escapeHtml(releaseUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(versionLabel)}</a></span></div>
           <div>系统时间: <span id="system-time" style="float:right">${currentTime}</span></div>
           <div>在线状态: <span style="float:right; color: var(--success-color);">[STATUS OK]</span></div>
           <div class="stats-info">
