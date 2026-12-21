@@ -37,6 +37,10 @@ import { createRateLimitMiddleware } from '../../utils/middleware/rateLimiter.js
 import { clearMusicInfoCache } from '../../controllers/musicController.js';
 import { getSystemInfo } from '../../utils/systemInfo.js';
 import { logger } from '../../utils/logger.js';
+import { extensionManager } from '../../extensions/manager.js';
+import { ExtensionValidationError } from '../../extensions/types.js';
+import { getRequestLocale } from '../../i18n/http.js';
+import type { Translator } from '../../i18n/types.js';
 
 /**
  * 管理后台接口，挂载于 /admin/api
@@ -48,7 +52,9 @@ const adminApi = new Hono();
 
 const makeBodyLimit = (maxSize: number) => bodyLimit({
   maxSize,
-  onError: (c) => c.json({ error: `请求体过大（上限 ${Math.floor(maxSize / 1024 / 1024)}MB）` }, 413),
+  onError: (c) => c.json({
+    error: getRequestLocale(c).t('api.bodyTooLarge', { size: Math.floor(maxSize / 1024 / 1024) }),
+  }, 413),
 });
 
 const defaultBodyLimit = makeBodyLimit(1 * 1024 * 1024);
@@ -106,16 +112,21 @@ const writeConfig = (c: Context, action: () => unknown) => {
     }
 
     logger.error('Failed to save config from admin panel:', error, 'Admin');
-    return c.json({ error: '配置保存失败，请查看服务端日志' }, 500);
+    return c.json({ error: getRequestLocale(c).t('api.configSaveFailed') }, 500);
   }
 };
 
-const getPasswordLengthError = (password: string, field: string): string | null => {
+const getPasswordLengthError = (
+  password: string,
+  fieldKey: 'passwordField' | 'newPasswordField',
+  tr: Translator
+): string | null => {
+  const field = tr(`api.${fieldKey}`);
   if (password.length < 8) {
-    return `${field}长度至少 8 位`;
+    return tr('api.passwordTooShort', { field });
   }
   if (password.length > 128) {
-    return `${field}长度不能超过 128 位`;
+    return tr('api.passwordTooLong', { field });
   }
   return null;
 };
@@ -142,13 +153,14 @@ adminApi.get('/session', (c) => {
 
 /** 首次初始化管理员密码（仅在完全未配置密码时可用） */
 adminApi.post('/setup', setupRateLimit, async (c) => {
+  const tr = getRequestLocale(c).t;
   if (getPasswordSource() !== 'unset') {
-    return c.json({ error: '管理员密码已配置，无法重复初始化' }, 409);
+    return c.json({ error: tr('api.passwordAlreadyConfigured') }, 409);
   }
 
   if (!canUseSetupPage(c)) {
     return c.json({
-      error: '出于安全考虑，初始化仅允许本机或内网访问。请在 .env / docker 环境变量中设置 ADMIN_PASSWORD 后重启服务。',
+      error: tr('api.setupRestricted'),
     }, 403);
   }
 
@@ -160,26 +172,26 @@ adminApi.post('/setup', setupRateLimit, async (c) => {
   if (!verifySetupToken(setupToken)) {
     logger.warn('Rejected admin setup with invalid token', 'Admin');
     return c.json({
-      error: '初始化令牌不正确。请查看服务端启动日志中的 Admin setup token，或设置 ADMIN_SETUP_TOKEN 后重启服务。',
+      error: tr('api.invalidSetupToken'),
     }, 403);
   }
 
   const password = typeof body.password === 'string' ? body.password : '';
   const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
 
-  const lengthError = getPasswordLengthError(password, '密码');
+  const lengthError = getPasswordLengthError(password, 'passwordField', tr);
   if (lengthError) {
     return c.json({ error: lengthError }, 400);
   }
   if (password !== confirmPassword) {
-    return c.json({ error: '两次输入的密码不一致' }, 400);
+    return c.json({ error: tr('api.passwordMismatch') }, 400);
   }
 
   try {
     saveAdminPassword(password);
   } catch (error) {
     logger.error('Failed to persist admin password:', error, 'Admin');
-    return c.json({ error: '密码保存失败，请查看服务端日志' }, 500);
+    return c.json({ error: tr('api.passwordSaveFailed') }, 500);
   }
 
   const { token, expiresAt } = createSessionToken();
@@ -191,10 +203,11 @@ adminApi.post('/setup', setupRateLimit, async (c) => {
 
 /** 登录 */
 adminApi.post('/login', loginRateLimit, async (c) => {
+  const tr = getRequestLocale(c).t;
   const passwordSource = getPasswordSource();
   if (passwordSource === 'unset') {
     return c.json({
-      error: '尚未配置管理员密码',
+      error: tr('api.passwordNotConfigured'),
       needsSetup: true,
       canSetup: canUseSetupPage(c),
     }, 409);
@@ -204,7 +217,7 @@ adminApi.post('/login', loginRateLimit, async (c) => {
   if (lock.locked) {
     c.header('Retry-After', String(lock.retryAfterSeconds));
     return c.json({
-      error: `登录失败次数过多，请在 ${lock.retryAfterSeconds} 秒后重试`,
+      error: tr('api.loginLocked', { seconds: lock.retryAfterSeconds }),
       retryAfter: lock.retryAfterSeconds,
     }, 429);
   }
@@ -216,7 +229,7 @@ adminApi.post('/login', loginRateLimit, async (c) => {
     const after = recordLoginFailure(c);
     logger.warn('Failed admin login attempt', 'Admin');
     return c.json({
-      error: after.locked ? '登录失败次数过多，账号已临时锁定' : '密码错误',
+      error: after.locked ? tr('api.loginLockedPermanent') : tr('api.wrongPassword'),
       remainingAttempts: after.remainingAttempts,
       locked: after.locked,
       retryAfter: after.retryAfterSeconds,
@@ -251,9 +264,10 @@ adminApi.post('/logout', (c) => {
 
 /** 修改密码（密码由环境变量控制时不可用） */
 adminApi.post('/password', requireAdminAuth, async (c) => {
+  const tr = getRequestLocale(c).t;
   if (isPasswordFromEnv()) {
     return c.json({
-      error: '当前密码由环境变量控制，请在 ADMIN_PASSWORD / ADMIN_PASSWORD_HASH 中修改后重启服务',
+      error: tr('api.passwordEnvControlled'),
     }, 400);
   }
 
@@ -263,18 +277,18 @@ adminApi.post('/password', requireAdminAuth, async (c) => {
   const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
 
   if (!(await verifyAdminPassword(currentPassword))) {
-    return c.json({ error: '当前密码不正确' }, 400);
+    return c.json({ error: tr('api.currentPasswordIncorrect') }, 400);
   }
 
-  const lengthError = getPasswordLengthError(newPassword, '新密码');
+  const lengthError = getPasswordLengthError(newPassword, 'newPasswordField', tr);
   if (lengthError) {
     return c.json({ error: lengthError }, 400);
   }
   if (newPassword !== confirmPassword) {
-    return c.json({ error: '两次输入的新密码不一致' }, 400);
+    return c.json({ error: tr('api.newPasswordMismatch') }, 400);
   }
   if (await verifyAdminPassword(newPassword)) {
-    return c.json({ error: '新密码不能与当前密码相同' }, 400);
+    return c.json({ error: tr('api.samePassword') }, 400);
   }
 
   try {
@@ -282,7 +296,7 @@ adminApi.post('/password', requireAdminAuth, async (c) => {
     rotateSessionSecret();
   } catch (error) {
     logger.error('Failed to update admin password:', error, 'Admin');
-    return c.json({ error: '密码保存失败，请查看服务端日志' }, 500);
+    return c.json({ error: tr('api.passwordSaveFailed') }, 500);
   }
 
   const { token, expiresAt } = createSessionToken();
@@ -404,6 +418,53 @@ adminApi.post('/cache/clear', requireAdminAuth, (c) => {
   const clearedSongs = clearMusicInfoCache();
 
   return c.json({ ok: true, clearedResponses, clearedSongs });
+});
+
+// ---------------------------------------------------------------------------
+// API 扩展（只读状态 + 手动重载兜底）
+// ---------------------------------------------------------------------------
+
+/** 查询扩展加载状态（内置接口 + 外部扩展） */
+adminApi.get('/extensions', requireAdminAuth, (c) => {
+  return c.json(extensionManager.getStatus());
+});
+
+/** 手动重载外部扩展；不传 id 时重载全部外部扩展 */
+adminApi.post('/extensions/reload', requireAdminAuth, async (c) => {
+  const tr = getRequestLocale(c).t;
+  const body = await readJsonBody(c);
+  const rawId = typeof body.id === 'string' ? body.id.trim() : '';
+  const id = rawId === '' ? undefined : rawId;
+  const status = extensionManager.getStatus();
+
+  if (!status.enabled) {
+    return c.json({ error: tr('api.extensionsDisabled') }, 400);
+  }
+
+  if (id !== undefined) {
+    const record = status.extensions.find((item) => item.id === id);
+    if (!record) {
+      return c.json({ error: tr('api.extensionNotFound', { id }) }, 404);
+    }
+    if (record.kind === 'builtin') {
+      return c.json({ error: tr('api.builtinNotReloadable') }, 400);
+    }
+  }
+
+  try {
+    const result = await extensionManager.reload(id);
+    logger.info(
+      `Manual extension reload${id ? ` (${id})` : ''}: ${result.reloaded.length} reloaded, ${result.failed.length} failed`,
+      'Admin'
+    );
+    return c.json({ ok: result.failed.length === 0, ...result });
+  } catch (error) {
+    if (error instanceof ExtensionValidationError) {
+      return c.json({ error: error.message }, 400);
+    }
+    logger.error('Failed to reload extensions:', error, 'Admin');
+    return c.json({ error: tr('api.extensionReloadFailed') }, 500);
+  }
 });
 
 export default adminApi;

@@ -10,7 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "check": "tsc --noEmit",
-    "test": "node --import tsx --test tests/security.test.ts",
+    "test": "node --import tsx --test tests/security.test.ts tests/extensions.test.ts tests/i18n.test.ts",
     "start": "node dist/index.js",
     "emoji:sync": "node scripts/sync-emoji-assets.mjs --emit-ts --update-data",
     "emoji:record": "node scripts/sync-emoji-assets.mjs --record-missing --emit-ts --update-data"

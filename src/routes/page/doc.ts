@@ -4,31 +4,120 @@ import { fileURLToPath } from 'url';
 import { marked } from 'marked';
 import { logger } from '../../utils/logger.js';
 import { escapeHtml } from '../../utils/html.js';
+import { i18n } from '../../i18n/index.js';
+import {
+  htmlLangAttributes,
+  renderLanguageSwitcher,
+  resolveRequestLocale,
+} from '../../i18n/http.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const docCache = new Map<string, string>();
+/** folder -> (localeCode -> rendered HTML) */
+const docCache = new Map<string, Map<string, string>>();
+const docFolders = new Set<string>();
+
+const DOCS_DIR = path.join(__dirname, '../../../doc');
+
+/** 按语言查找文档：README.<code>.md -> README.md -> 默认语言文件 */
+const findDocFile = (folderDir: string, localeCode: string): string | null => {
+  const candidates = [
+    `README.${localeCode}.md`,
+    'README.md',
+    ...(localeCode === i18n.defaultLocale ? [] : [`README.${i18n.defaultLocale}.md`]),
+  ];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    const filePath = path.join(folderDir, candidate);
+    if (fs.existsSync(filePath)) {
+      return filePath;
+    }
+  }
+  return null;
+};
+
+/**
+ * 将文档内的语言切换链接（GitHub 上的 README.zh-CN.md、./README.md 等）
+ * 改写为站内文档地址，避免在站内阅读时被带到 GitHub。
+ */
+const rewriteDocLinks = (html: string, currentFolder: string): string =>
+  html.replace(/href="([^"]*)"/g, (match, rawHref: string) => {
+    const href = rawHref.replace(/&amp;/g, '&');
+    const relativeMatch = /^(?:\.\/)?README(?:\.[A-Za-z0-9-]+)?\.md(?:#.*)?$/.exec(href);
+    const repoMatch = /^https:\/\/github\.com\/Motues\/PublicAPI\/(?:blob|tree)\/main\/doc\/([^/]+)\/README(?:\.[A-Za-z0-9-]+)?\.md(?:#.*)?$/.exec(href);
+
+    let folder: string;
+    let fileName: string;
+    if (relativeMatch) {
+      folder = currentFolder;
+      fileName = href.split('#')[0]!.replace(/^\.\//, '');
+    } else if (repoMatch) {
+      folder = repoMatch[1]!;
+      fileName = href.split('#')[0]!.split('/').pop() ?? '';
+    } else {
+      return match;
+    }
+
+    if (!docFolders.has(folder)) {
+      return match;
+    }
+
+    const suffixMatch = /^README(?:\.([A-Za-z0-9-]+))?\.md$/i.exec(fileName);
+    if (!suffixMatch) {
+      return match;
+    }
+
+    const targetLocale = suffixMatch[1]
+      ? i18n.matchLocale(suffixMatch[1])?.code
+      : (i18n.matchLocale('en')?.code ?? i18n.defaultLocale);
+    if (!targetLocale) {
+      return match;
+    }
+
+    return `href="/docs/${encodeURIComponent(folder)}?lang=${encodeURIComponent(targetLocale)}"`;
+  });
 
 // --- 预加载逻辑 ---
 const preloadDocs = async () => {
-  const docsDir = path.join(__dirname, '../../../doc');
-
   try {
-    if (!fs.existsSync(docsDir)) return;
+    if (!fs.existsSync(DOCS_DIR)) return;
 
-    const folders = fs.readdirSync(docsDir);
+    const folders = fs.readdirSync(DOCS_DIR);
+    const validFolders: string[] = [];
 
     for (const folder of folders) {
-      const readmePath = path.join(docsDir, folder, 'README.md');
-
-      if (fs.existsSync(readmePath)) {
-        const rawContent = fs.readFileSync(readmePath, 'utf-8');
-        // 预先将 Markdown 转换为 HTML
-        const html = await marked(rawContent);
-        docCache.set(folder, html);
-        logger.info(`Loaded: ${folder}`, 'Doc');
+      const folderDir = path.join(DOCS_DIR, folder);
+      if (!fs.statSync(folderDir).isDirectory()) continue;
+      if (i18n.locales.some((locale) => findDocFile(folderDir, locale.code))) {
+        validFolders.push(folder);
+        docFolders.add(folder);
       }
+    }
+
+    for (const folder of validFolders) {
+      const folderDir = path.join(DOCS_DIR, folder);
+      const renderedByFile = new Map<string, string>();
+      const localizedDocs = new Map<string, string>();
+
+      for (const locale of i18n.locales) {
+        const filePath = findDocFile(folderDir, locale.code);
+        if (!filePath) continue;
+
+        let html = renderedByFile.get(filePath);
+        if (html === undefined) {
+          const rawContent = fs.readFileSync(filePath, 'utf-8');
+          // 预先将 Markdown 转换为 HTML，并改写语言切换链接
+          html = rewriteDocLinks(await marked(rawContent), folder);
+          renderedByFile.set(filePath, html);
+          logger.info(`Loaded: ${folder}/${path.basename(filePath)}`, 'Doc');
+        }
+        localizedDocs.set(locale.code, html);
+      }
+
+      docCache.set(folder, localizedDocs);
     }
   } catch (err) {
     logger.error('Error during preloading:', err, 'Doc');
@@ -47,37 +136,46 @@ const ensureDocsLoaded = (): Promise<void> => {
 // --- 路由处理函数 ---
 export const docPage = async (c) => {
   await ensureDocsLoaded();
+  const currentLocale = resolveRequestLocale(c);
+  const tr = currentLocale.t;
 
   const subPath = c.req.param('path'); // 获取匹配路径
-  const safePath = escapeHtml(subPath);
-  const htmlContent = docCache.get(subPath);
+  const localizedDocs = docCache.get(subPath);
+  const htmlContent = localizedDocs?.get(currentLocale.code) ?? localizedDocs?.get(i18n.defaultLocale);
 
   // 匹配失败返回错误页面
   if (!htmlContent) {
     return c.html(`
       <!DOCTYPE html>
-      <html lang="zh-CN">
+      <html ${htmlLangAttributes(currentLocale)}>
       <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <meta name="color-scheme" content="light dark">
-        <title>404 - Document Not Found</title>
+        <title>${escapeHtml(tr('docs.notFoundTitle'))}</title>
         <style>
-          :root { color-scheme: light dark; --bg-color: #ffffff; --text-color: #24292e; --danger-color: #d73a49; --link-color: #0366d6; }
+          :root { color-scheme: light dark; --bg-color: #ffffff; --text-color: #24292e; --danger-color: #d73a49; --link-color: #0366d6; --muted-color: #666666; }
           @media (prefers-color-scheme: dark) {
-            :root { --bg-color: #0d1117; --text-color: #c9d1d9; --danger-color: #ff7b72; --link-color: #58a6ff; }
+            :root { --bg-color: #0d1117; --text-color: #c9d1d9; --danger-color: #ff7b72; --link-color: #58a6ff; --muted-color: #8b949e; }
           }
           body { background: var(--bg-color); color: var(--text-color); }
           h1 { color: var(--danger-color); }
           a { color: var(--link-color); }
+          .not-found-footer { margin-top: 40px; text-align: center; font-size: 12px; color: var(--muted-color); }
+          .lang-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+          .lang-switch .lang-link { color: var(--muted-color); text-decoration: none; opacity: 0.8; }
+          .lang-switch .lang-link:hover { color: var(--text-color); text-decoration: underline; }
+          .lang-switch .lang-link.active { color: var(--text-color); opacity: 1; font-weight: bold; }
+          .lang-switch .lang-sep { opacity: 0.4; }
         </style>
       </head>
       <body>
         <div style="text-align:center; margin-top:100px; font-family:monospace;">
-          <h1>404 - DOCUMENT NOT FOUND</h1>
-          <p>找不到名为 <code>${safePath}</code> 的文档内容。</p>
-          <a href="/">返回首页</a>
+          <h1>${escapeHtml(tr('docs.notFoundHeading'))}</h1>
+          <p>${escapeHtml(tr('docs.notFoundMessage', { path: subPath }))}</p>
+          <a href="/">${escapeHtml(tr('docs.notFoundBackHome'))}</a>
         </div>
+        <div class="not-found-footer">${renderLanguageSwitcher(c, currentLocale)}</div>
       </body>
       </html>
     `, 404);
@@ -86,14 +184,14 @@ export const docPage = async (c) => {
   // 返回页面
   return c.html(`
     <!DOCTYPE html>
-    <html lang="zh-CN">
+    <html ${htmlLangAttributes(currentLocale)}>
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <meta name="color-scheme" content="light dark">
       <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
       <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1117">
-      <title>${safePath.toUpperCase()} - Documentation</title>
+      <title>${escapeHtml(tr('docs.pageTitle', { name: subPath.toUpperCase() }))}</title>
       <style>
         :root {
           color-scheme: light dark;
@@ -143,16 +241,23 @@ export const docPage = async (c) => {
         a { color: var(--link-color); text-decoration: none; word-break: break-all; overflow-wrap: break-word; }
         .back-link { margin-bottom: 20px; display: block; font-size: 14px; color: var(--subtle-color); text-decoration: none; }
         .back-link:hover { text-decoration: underline; }
+        .doc-footer { margin-top: 24px; text-align: center; font-size: 12px; color: var(--muted-color); }
+        .lang-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+        .lang-switch .lang-link { color: var(--muted-color); text-decoration: none; opacity: 0.8; }
+        .lang-switch .lang-link:hover { color: var(--text-color); text-decoration: underline; }
+        .lang-switch .lang-link.active { color: var(--text-color); opacity: 1; font-weight: bold; }
+        .lang-switch .lang-sep { opacity: 0.4; }
       </style>
     </head>
     <body>
-      <a href="/" class="back-link">← 返回系统终端</a>
+      <a href="/" class="back-link">${escapeHtml(tr('docs.backToTerminal'))}</a>
       <div class="doc-container">
-        <div class="doc-header">[DOCUMENTATION] /docs/${safePath}</div>
+        <div class="doc-header">${escapeHtml(tr('docs.documentationLabel', { path: subPath }))}</div>
         <article class="markdown-body">
           ${htmlContent}
         </article>
       </div>
+      <div class="doc-footer">${renderLanguageSwitcher(c, currentLocale)}</div>
     </body>
     </html>
   `);

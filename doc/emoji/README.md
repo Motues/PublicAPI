@@ -1,22 +1,24 @@
 # Emoji API
 
-OwO 格式的表情数据接口，兼容 [Twikoo](https://github.com/imaegoo/twikoo)、[Artalk](https://github.com/ArtalkJS/Artalk)、[Waline](https://github.com/walinejs/waline) 等评论系统的自定义表情包配置（参考 [owo.imaegoo.com/owo.json](https://owo.imaegoo.com/owo.json)）。
+> **English** | [简体中文](https://github.com/Motues/PublicAPI/blob/main/doc/emoji/README.zh-CN.md)
 
-## 接口说明
+OwO-format emoji data endpoint, compatible with custom emoji pack configuration in comment systems such as [Twikoo](https://github.com/imaegoo/twikoo), [Artalk](https://github.com/ArtalkJS/Artalk), and [Waline](https://github.com/walinejs/waline) (reference: [owo.imaegoo.com/owo.json](https://owo.imaegoo.com/owo.json)).
 
-| 接口 | 说明 |
+## Endpoints
+
+| Endpoint | Description |
 | --- | --- |
-| `/emoji/owo.json` | 返回全部表情分组 |
-| `/emoji` | 同上（别名） |
-| `/emoji/owo.json?group=Bilibili` | 只返回指定分组 |
+| `/emoji/owo.json` | Return all emoji groups |
+| `/emoji` | Same as above (alias) |
+| `/emoji/owo.json?group=Bilibili` | Return only the specified group |
 
-请求示例：[/emoji/owo.json](/emoji/owo.json)、[/emoji/owo.json?group=Emoji](/emoji/owo.json?group=Emoji)
+Example requests: [/emoji/owo.json](/emoji/owo.json), [/emoji/owo.json?group=Emoji](/emoji/owo.json?group=Emoji)
 
-当前内置分组：`颜文字`、`Emoji`、`Bilibili`、`QQ`、`小黑盒`、`小红书`。
+Built-in groups: `颜文字`, `Emoji`, `Bilibili`, `QQ`, `小黑盒`, `小红书`.
 
-## 返回格式
+## Response Format
 
-顶层为「分组名」，`type` 为表情类型，`container` 为该分组下的表情列表：
+The top-level keys are group names. `type` is the emoji type, and `container` is the list of emojis in that group:
 
 ```json
 {
@@ -44,26 +46,26 @@ OwO 格式的表情数据接口，兼容 [Twikoo](https://github.com/imaegoo/twi
 
 ### type
 
-- `emoticon`：颜文字，`icon` 直接是文本
-- `emoji`：Emoji 字符，`icon` 直接是字符
-- `image`：图片表情，`icon` 为 `<img src="...">` 标签，其中 `src` 是本服务的完整图片地址
+- `emoticon`: kaomoji; `icon` is plain text
+- `emoji`: emoji characters; `icon` is the character itself
+- `image`: image emoji; `icon` is an `<img src="...">` tag whose `src` is the full image URL served by this service
 
-> 文本类型（`emoticon` / `emoji`）的 `icon` 只会中和可能形成 HTML 标签的 `<`（如 `<img>`、`<script>`），引号、`&`、`>` 等颜文字常用字符原样保留；`text` 会做完整 HTML 转义。使用方按 HTML 插入即可；图片类型只补全站内 `src`，不会改写成文本。
+> For text types (`emoticon` / `emoji`), `icon` only neutralizes `<` that could form HTML tags (such as `<img>` or `<script>`); quotes, `&`, `>`, and other characters commonly used in kaomoji are preserved as-is, while `text` is fully HTML-escaped. Consumers can insert them as HTML. Image type only expands same-site `src` values to absolute URLs and does not rewrite them as text.
 
 ### group
 
-- 可选参数，按分组名精确匹配（需要 URL 编码，如 `?group=%E9%A2%9C%E6%96%87%E5%AD%97`）
-- 分组不存在时返回 `404`，并在响应中给出全部分组名
+- Optional. Matches the group name exactly (URL-encode it, e.g. `?group=%E9%A2%9C%E6%96%87%E5%AD%97`)
+- If the group does not exist, returns `404` and includes all group names in the response.
 
-## 升级与自定义
+## Upgrading and Customization
 
-表情数据首先生成到 `data/config/emoji.json`，之后以该文件为准：
+Emoji data is first generated into `data/config/emoji.json`; from then on, that file is authoritative:
 
-- 新版本内置了新的表情分组（例如从 0.2.1 起新增的「小红书」）时，读取数据会自动把缺失的分组补进配置文件，日志会打印 `Merged new emoji groups from built-in data: ...`，无需手工合并
-- 只会补充「配置文件里没有的分组」，不会覆盖已有分组，也不会改动你删减过的表情项
-- 想彻底隐藏某个分组：保留该分组、把 `container` 置为空数组 `[]`，空分组不会被当成缺失而补回；想恢复时删掉这一项或把内容补回即可
-- 想从零重建：删除 `data/config/emoji.json`，重启后会用内置默认数据重新生成（会覆盖后台的手工修改）
+- When a new version includes new built-in groups (for example, `小红书` added in 0.2.1), missing groups are merged into the configuration file automatically when the data is read. The log prints `Merged new emoji groups from built-in data: ...`, so no manual merge is needed.
+- Only groups missing from the configuration file are added. Existing groups are never overwritten, and emoji entries you have edited or removed are left untouched.
+- To hide a group completely: keep the group and set `container` to an empty array (`[]`). Empty groups are not treated as missing and will not be restored. To bring it back, remove that entry or restore its contents.
+- To rebuild from scratch: delete `data/config/emoji.json`. After a restart, it is regenerated from the built-in defaults (this overwrites manual edits made in the admin panel).
 
 Made with ❤️ by [Motues](https://www.motues.top)
 
-如果使用过程中存在问题，欢迎通过[邮件](mailto:me@motues.top)告诉我
+If you run into any issues, feel free to [email me](mailto:me@motues.top).

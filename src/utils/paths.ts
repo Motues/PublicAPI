@@ -15,5 +15,8 @@ export const CONFIG_DIR = join(DATA_DIR, 'config');
 /** 调用统计目录 */
 export const STATS_DIR = join(DATA_DIR, 'stats');
 
+/** 自定义 API 扩展目录；可用 EXTENSIONS_DIR 覆盖，默认位于数据目录下便于复用数据卷 */
+export const EXTENSIONS_DIR = resolveDir(process.env.EXTENSIONS_DIR, join(DATA_DIR, 'extensions'));
+
 /** 静态资源目录；可用 PUBLIC_DIR 覆盖 */
 export const PUBLIC_DIR = resolveDir(process.env.PUBLIC_DIR, join(process.cwd(), 'public'));

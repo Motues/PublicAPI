@@ -16,6 +16,11 @@ services:
       - MUSIC=open
       - AVATAR=open
       - EMOJI=open
+      # ===== API 扩展（热重载） =====
+      # 把扩展放到宿主机 ./data/extensions/<id>/index.mjs（或 index.js）后打开；新增/修改自动生效
+      # 扩展运行在主进程内，拥有与服务相同权限，请只放可信代码；详见 /docs/extensions
+      # - EXTENSIONS=open
+      # - EXTENSIONS_DIR=/app/data/extensions
       # ===== 反向代理 =====
       # 位于 Nginx / Caddy / Cloudflare 之后时打开，并配置可信代理地址
       # - TRUST_PROXY=true

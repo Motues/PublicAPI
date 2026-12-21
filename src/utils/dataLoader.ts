@@ -143,7 +143,8 @@ let lastLoadTime_site: number = 0;
 const defaultConfig: SiteConfig = {
   siteName: 'Public API Server',
   description: ['A public API server for everyone.', 'Welcome to Public API Server'],
-  footer: '系统运行良好，欢迎使用！',
+  // 留空时首页按当前语言显示默认页脚
+  footer: '',
   emojiBaseUrl: ''
 };
 

@@ -3,6 +3,11 @@ import { config } from '../../utils/config.js';
 import { loadServices, loadSiteConfig } from '../../utils/dataLoader.js';
 import { getAppVersion, getSystemInfo } from '../../utils/systemInfo.js';
 import { escapeHtml, jsonForScript } from '../../utils/html.js';
+import {
+  htmlLangAttributes,
+  renderLanguageSwitcher,
+  resolveRequestLocale,
+} from '../../i18n/http.js';
 
 const osName = getSystemInfo().osName || 'Unknown OS';
 const RELEASES_URL = 'https://github.com/Motues/PublicAPI/releases';
@@ -11,17 +16,28 @@ const getReleaseUrl = (version: string): string =>
   version === '0.0.0' ? `${RELEASES_URL}/latest` : `${RELEASES_URL}/tag/v${version}`;
 
 export const indexPage = async (c) => {
+  const currentLocale = resolveRequestLocale(c);
+  const tr = currentLocale.t;
   const stats = await getStats();
   const appVersion = getAppVersion();
   const releaseUrl = getReleaseUrl(appVersion);
-  const versionLabel = appVersion === '0.0.0' ? 'unknown' : `v${appVersion}`;
-  const currentTime = new Date().toLocaleString('zh-CN', { hourCycle: 'h23', timeZone: 'Asia/Shanghai' });
+  const versionLabel = appVersion === '0.0.0' ? tr('home.versionUnknown') : `v${appVersion}`;
+  const currentTime = new Intl.DateTimeFormat(currentLocale.htmlLang, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Asia/Shanghai',
+  }).format(new Date());
   const currentYear = new Date().getFullYear();
   const services = loadServices(), siteConfig = loadSiteConfig();
 
   const siteName = escapeHtml(siteConfig.siteName || 'Public API Server');
   const siteDescriptions = siteConfig.description.length > 0 ? siteConfig.description : ['Welcome to Public API Server'];
-  const siteFooter = escapeHtml(siteConfig.footer || 'Status: Online');
+  const siteFooter = escapeHtml(siteConfig.footer || tr('home.defaultFooter'));
 
   const serviceCards = services.map(service => {
     const isOnline = service.status === 'open';
@@ -34,7 +50,7 @@ export const indexPage = async (c) => {
 
   return c.html(`
     <!DOCTYPE html>
-    <html lang="zh-CN">
+    <html ${htmlLangAttributes(currentLocale)}>
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -112,6 +128,12 @@ export const indexPage = async (c) => {
         #intro-text::after { content: '|'; animation: blink 0.7s step-end infinite; color: var(--accent-color); margin-left: 2px; }
         #main-content {  opacity: 0; transition: opacity 0.6s ease-in; }
         #main-content.visible { opacity: 1; }
+        .footer-lang { margin-top: 8px; }
+        .lang-switch { display: inline-flex; align-items: center; gap: 6px; }
+        .lang-switch .lang-link { color: inherit; text-decoration: none; opacity: 0.75; font-weight: normal; border: 0; padding: 0; background: none; }
+        .lang-switch .lang-link:hover { color: inherit; background: none; border: 0; opacity: 1; text-decoration: underline; }
+        .lang-switch .lang-link.active { opacity: 1; font-weight: bold; }
+        .lang-switch .lang-sep { opacity: 0.4; }
       </style>
     </head>
     <body>
@@ -122,47 +144,47 @@ export const indexPage = async (c) => {
 
       <div class="main-content" id="main-content">
         <div class="box">
-          <div class="box-title">[OS] 系统信息</div>
+          <div class="box-title">${escapeHtml(tr('home.systemInfo'))}</div>
           <div class="sys-header">
               <div class="sys-title">${siteName}</div>
               <div class="sys-desc"><span id="typewriter" class="typewriter-text"></span></div>
           </div>
-          <div>操作系统: <span style="float:right">${escapeHtml(osName)}</span></div>
-          <div>运行框架: <span style="float:right">Node.js / Hono</span></div>
-          <div>当前版本: <span style="float:right"><a class="version-link" href="${escapeHtml(releaseUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(versionLabel)}</a></span></div>
-          <div>系统时间: <span id="system-time" style="float:right">${currentTime}</span></div>
-          <div>在线状态: <span style="float:right; color: var(--success-color);">[STATUS OK]</span></div>
+          <div>${escapeHtml(tr('home.os'))}: <span style="float:right">${escapeHtml(osName)}</span></div>
+          <div>${escapeHtml(tr('home.framework'))}: <span style="float:right">Node.js / Hono</span></div>
+          <div>${escapeHtml(tr('home.version'))}: <span style="float:right"><a class="version-link" href="${escapeHtml(releaseUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(versionLabel)}</a></span></div>
+          <div>${escapeHtml(tr('home.systemTime'))}: <span id="system-time" style="float:right">${escapeHtml(currentTime)}</span></div>
+          <div>${escapeHtml(tr('home.status'))}: <span style="float:right; color: var(--success-color);">${escapeHtml(tr('home.statusOk'))}</span></div>
           <div class="stats-info">
             <div class="stats-row">
-              <span class="stats-label">总请求数</span>
-              <span class="stats-value"><b>${stats.total}</b> 次</span>
+              <span class="stats-label">${escapeHtml(tr('home.totalRequests'))}</span>
+              <span class="stats-value"><b>${stats.total}</b>${escapeHtml(tr('home.requestCountSuffix'))}</span>
             </div>
             <div class="stats-row">
-              <span class="stats-label">今日请求数</span>
-              <span class="stats-value"><b>${stats.today}</b> 次</span>
+              <span class="stats-label">${escapeHtml(tr('home.todayRequests'))}</span>
+              <span class="stats-value"><b>${stats.today}</b>${escapeHtml(tr('home.requestCountSuffix'))}</span>
             </div>
           </div>
         </div>
 
         <div class="box">
-          <div class="box-title">[List] 服务目录</div>
+          <div class="box-title">${escapeHtml(tr('home.serviceDirectory'))}</div>
           <div class="api-grid">
             <a class="api-item" href="/docs/meting">
-              <span>[/music] Music API</span>
+              <span>${escapeHtml(tr('home.musicService'))}</span>
               <span class="status-dot ${config.musicOpen ? 'on' : 'off'}"></span>
             </a>
             <a class="api-item" href="/docs/boring-avatar">
-              <span>[/avatar] Avatar API</span>
+              <span>${escapeHtml(tr('home.avatarService'))}</span>
               <span class="status-dot ${config.avatarOpen ? 'on' : 'off'}"></span>
             </a>
             <a class="api-item" href="/docs/emoji">
-              <span>[/emoji] Emoji API</span>
+              <span>${escapeHtml(tr('home.emojiService'))}</span>
               <span class="status-dot ${config.emojiOpen ? 'on' : 'off'}"></span>
             </a>
             ${serviceCards}
           </div>
           <div style="margin-top: 15px; font-size: 13px; color: var(--subtle-color);">
-              * 点击上方卡片进入对应服务页面
+              ${escapeHtml(tr('home.clickCardHint'))}
           </div>
         </div>
 
@@ -172,6 +194,7 @@ export const indexPage = async (c) => {
           <span style="opacity: 0.8; margin-top: 8px; display: inline-block;">
             ${siteFooter}
           </span>
+          <div class="footer-lang">${renderLanguageSwitcher(c, currentLocale)}</div>
         </div>
       </div>
 
@@ -185,7 +208,7 @@ export const indexPage = async (c) => {
           // 以服务端时间为基准，用客户端流逝时间推算，避免依赖访客本机时钟是否准确
           const serverTimestamp = ${Date.now()};
           const clientTimestamp = Date.now();
-          const formatter = new Intl.DateTimeFormat('zh-CN', {
+          const formatter = new Intl.DateTimeFormat(${jsonForScript(currentLocale.htmlLang)}, {
             year: 'numeric',
             month: 'numeric',
             day: 'numeric',

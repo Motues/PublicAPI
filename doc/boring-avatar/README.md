@@ -1,60 +1,62 @@
-# Boring Avatars API 
+# Boring Avatars API
 
-基于 [boring-avatars](https://github.com/boringdesigners/boring-avatars) 实现的头像生成 API，并集成了 Gravatar 镜像源（Cravatar, Weavatar）支持。
+> **English** | [简体中文](https://github.com/Motues/PublicAPI/blob/main/doc/boring-avatar/README.zh-CN.md)
 
-## 参数说明
+Avatar generation API built on [boring-avatars](https://github.com/boringdesigners/boring-avatars), with integrated Gravatar mirror support (Cravatar and Weavatar).
+
+## Parameters
 
 `/avatar?name=[name]&variant=[variant]&size=[size]&colors=[colors]&square=[square]&mode=[mode]`
 
 ### name
 
-- **必填参数**：用于生成头像的种子字符串（Seed），最长 256 个字符。
-- 在 `mode=gravatar`、`mode=weavatar` 或 `mode=cravatar` 时，此参数应传入用户的 **Email 地址的 MD5 / SHA256 哈希值** 以匹配 Gravatar 头像，在国内会使用镜像源进行加速。
+- **Required**: the seed string used to generate the avatar, up to 256 characters.
+- When using `mode=gravatar`, `mode=weavatar`, or `mode=cravatar`, pass the **MD5 / SHA256 hash of the user's email address** so it matches the Gravatar avatar. Mirrors are used for faster access in mainland China.
 
 ### mode
 
-- **可选参数**：设置头像获取模式。
-- 可选值：
-   - `generate` (默认)：直接根据 `name` 渲染 SVG 头像。
-   - `gravatar`, `weavatar`, `cravatar`：混合模式，先检测 Gravatar 是否存在该用户的自定义头像，若有则返回 Cravatar 的头像地址；若用户未设置（返回默认底图），则回退到本地生成的 SVG 头像。国内镜像源按照 Weavatar，Cravatar的顺序进行获取头像。
+- **Optional**: sets the avatar retrieval mode.
+- Values:
+  - `generate` (default): render an SVG avatar directly from `name`.
+  - `gravatar`, `weavatar`, `cravatar`: hybrid mode. The service first checks whether a custom avatar exists for the user on Gravatar. If it does, it returns the avatar from a mirror, trying Weavatar and then Cravatar. If the user has no custom avatar (the default placeholder is returned), it falls back to a locally generated SVG avatar.
 
-<!-- > `cravatar` 模式不支持使用 `SHA256`，如果邮箱使用 `SHA256` 进行加密，为了正确获取 Gravatar 的头像，请选择 `gravatar` 或 `weavatar` 参数。 -->
+<!-- > `cravatar` mode does not support `SHA256`. If the email is hashed with `SHA256`, choose `gravatar` or `weavatar` to retrieve the Gravatar avatar correctly. -->
 
 ### variant
 
-- **可选参数**：设置生成头像的艺术风格。
-- 可选值：`marble` (默认), `beam`, `pixel`, `sunset`, `ring`, `bauhaus`
+- **Optional**: sets the avatar art style.
+- Values: `marble` (default), `beam`, `pixel`, `sunset`, `ring`, `bauhaus`
 
 ### size
 
-- **可选参数**：设置头像尺寸。
-- 默认值：`200`；超出 `16`–`1024` 的值会被收敛到边界。
+- **Optional**: sets the avatar size.
+- Default: `200`; values outside the `16`–`1024` range are clamped to the nearest bound.
 
 ### colors
 
-- **可选参数**：自定义本地生成头像的配色。
-- 格式：多个十六进制颜色代码以逗号分隔（无需带 `#`），最多 10 个；非法颜色会被忽略。
+- **Optional**: custom palette for locally generated avatars.
+- Format: multiple hexadecimal color codes separated by commas (the `#` prefix is not required), up to 10; invalid colors are ignored.
 
 ---
 
-## 请求示例
+## Examples
 
-### 1. 混合模式 (Cravatar 优先)
+### 1. Hybrid mode (Weavatar / Cravatar)
 
-如果该邮箱在 Cravatar 注册过头像，则返回其头像；否则返回生成的 `beam` 风格头像。
+If an avatar is registered for the email with the upstream mirror, it returns that avatar; otherwise it returns a generated `beam`-style avatar.
 
-- 请求示例：[/avatar?name=bcd70f6fc01024be21b4df73081d38ee&mode=weavatar&variant=beam](/avatar?name=bcd70f6fc01024be21b4df73081d38ee&mode=cravatar&variant=beam)
+- Example request: [/avatar?name=bcd70f6fc01024be21b4df73081d38ee&mode=weavatar&variant=beam](/avatar?name=bcd70f6fc01024be21b4df73081d38ee&mode=weavatar&variant=beam)
 
-### 2. 基础生成模式 (Direct Generate)
+### 2. Basic generation mode (Direct Generate)
 
-不经过 Cravatar 检测，直接根据名称生成像素风头像。
+Generate a pixel-style avatar directly from the name without checking Cravatar.
 
-- 请求示例：[/avatar?name=Gemini&variant=pixel](/avatar?name=Gemini&variant=pixel)
+- Example request: [/avatar?name=Gemini&variant=pixel](/avatar?name=Gemini&variant=pixel)
 
-### 3. 自定义配色与形状 (Size & Square)
+### 3. Custom colors and shape (Size & Square)
 
-- 请求示例：[/avatar?name=Motues&size=120&square=true&colors=264653,2a9d8f,e9c46a](/avatar?name=Motues&size=120&square=true&colors=264653,2a9d8f,e9c46a)
+- Example request: [/avatar?name=Motues&size=120&square=true&colors=264653,2a9d8f,e9c46a](/avatar?name=Motues&size=120&square=true&colors=264653,2a9d8f,e9c46a)
 
 Made with ❤️ by [Motues](https://www.motues.top)
 
-如果使用过程中存在问题，欢迎通过[邮件](mailto:me@motues.top)告诉我
+If you run into any issues, feel free to [email me](mailto:me@motues.top).

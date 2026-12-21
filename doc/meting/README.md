@@ -1,31 +1,33 @@
 # Meting API
 
-基于 [Meting](https://github.com/metowolf/meting) 的 实现的 API，支持网易云、QQ等音乐平台
+> **English** | [简体中文](https://github.com/Motues/PublicAPI/blob/main/doc/meting/README.zh-CN.md)
 
-## 参数说明
+API built on [Meting](https://github.com/metowolf/meting), supporting NetEase Cloud Music, QQ Music, and other music platforms.
+
+## Parameters
 
 `/music?server=[server]&type=[type]&id=[id]`
 
 ### server
 
-- 可选参数：`netease`, `tencent`, `kugou`, `baidu`, `kuwo`
-- 如果不设置，则默认为 `netease`
+- Optional values: `netease`, `tencent`, `kugou`, `baidu`, `kuwo`
+- Defaults to `netease` when omitted.
 
 ### id
 
-- 必填参数，如果没有特别强调，均为歌曲对应的 ID
-- 搜索时传入关键词；长度上限 512，且不能包含控制字符
+- Required. Unless stated otherwise, this is the ID of the song.
+- For search requests, pass the search keyword. The maximum length is 512 characters, and it must not contain control characters.
 
 ### type
 
-- 可选参数包括：`details`，`name`，`artist`，`url`，`cover`，`lyric`，`playlist`，`search`
-- 不设置时默认为 `details`
+- Optional values: `details`, `name`, `artist`, `url`, `cover`, `lyric`, `playlist`, `search`
+- Defaults to `details` when omitted.
 
 #### details
 
-获取歌曲详细信息，请求示例：[/music?server=netease&type=details&id=30431366](/music?server=netease&type=details&id=30431366)
+Get detailed song information. Example request: [/music?server=netease&type=details&id=30431366](/music?server=netease&type=details&id=30431366)
 
-返回结果：
+Response:
 
 ```json
 {
@@ -42,9 +44,9 @@
 
 #### name
 
-获取歌曲名称，请求示例：[/music?server=netease&type=name&id=30431366](/music?server=netease&type=name&id=30431366)
+Get the song title. Example request: [/music?server=netease&type=name&id=30431366](/music?server=netease&type=name&id=30431366)
 
-返回结果：
+Response:
 
 ```json
 {
@@ -54,9 +56,9 @@
 
 #### artist
 
-获取歌曲作者，请求示例：[/music?server=netease&type=artist&id=30431366](/music?server=netease&type=artist&id=30431366)
+Get the song artist(s). Example request: [/music?server=netease&type=artist&id=30431366](/music?server=netease&type=artist&id=30431366)
 
-返回结果：
+Response:
 
 ```json
 {
@@ -66,9 +68,9 @@
 
 #### url
 
-获取歌曲 URL，请求示例：[/music?server=netease&type=url&id=30431366&br=320](/music?server=netease&type=url&id=30431366&br=320)
+Get the song URL. Example request: [/music?server=netease&type=url&id=30431366&br=320](/music?server=netease&type=url&id=30431366&br=320)
 
-可以通过参数 `br` 来设置歌曲的音质，默认为 `320`
+Use the `br` parameter to set the audio quality. Defaults to `320`.
 
 ```json
 {
@@ -78,15 +80,15 @@
 }
 ```
 
-> 该接口目前拥有 VIP 权限，默认 `br` 默认为 320，如果失效请联系管理员设置 cookie
+> This API currently has VIP access and defaults to `br=320`. If it stops working, please contact the administrator to configure the cookie.
 
 #### cover
 
-获取歌曲封面，请求示例：[/music?server=netease&type=cover&id=30431366&size=300](/music?server=netease&type=cover&id=30431366&size=300)
+Get the song cover. Example request: [/music?server=netease&type=cover&id=30431366&size=300](/music?server=netease&type=cover&id=30431366&size=300)
 
-> **注意**：id为歌曲的id，不是图片的id
+> **Note**: `id` is the song ID, not the image ID.
 
-返回结果：
+Response:
 
 ```json
 {
@@ -96,9 +98,9 @@
 
 #### lyric
 
-获取歌词，请求示例：[/music?server=netease&type=lyric&id=30431366](/music?server=netease&type=lyric&id=30431366)
+Get the lyrics. Example request: [/music?server=netease&type=lyric&id=30431366](/music?server=netease&type=lyric&id=30431366)
 
-返回结果：
+Response:
 
 ```json
 {
@@ -109,11 +111,11 @@
 
 #### playlist
 
-获取歌单，请求示例：[/music?server=netease&type=playlist&id=2305978163](/music?server=netease&type=playlist&id=2305978163)
+Get a playlist. Example request: [/music?server=netease&type=playlist&id=2305978163](/music?server=netease&type=playlist&id=2305978163)
 
-> **注意**：id为歌单的id
+> **Note**: `id` is the playlist ID.
 
-返回结果：
+Response:
 
 ```json
 [
@@ -135,13 +137,13 @@
 
 #### search
 
-搜索歌曲，请求示例：[/music?server=netease&type=search&id=陈粒&limit=5](/music?server=netease&type=search&id=陈粒&limit=5)
+Search for songs. Example request: [/music?server=netease&type=search&id=陈粒&limit=5](/music?server=netease&type=search&id=陈粒&limit=5)
 
-可以通过参数 `limit` 来设置搜索结果数量，默认为 `5`
+Use the `limit` parameter to set the number of search results. Defaults to `5`.
 
-> **注意**：id为需要搜索的参数
+> **Note**: `id` is the search query.
 
-返回结果：
+Response:
 
 ```json
 [
@@ -161,4 +163,4 @@
 
 Made with ❤️ by [Motues](https://www.motues.top)
 
-如果使用过程中存在问题，欢迎通过[邮件](mailto:me@motues.top)告诉我
+If you run into any issues, feel free to [email me](mailto:me@motues.top).

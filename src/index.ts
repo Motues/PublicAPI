@@ -4,6 +4,14 @@ import { createApp } from './app.js';
 import { config } from './utils/config.js';
 import { logger } from './utils/logger.js';
 import { shutdownStats } from './utils/middleware/counter.js';
+import { extensionManager } from './extensions/manager.js';
+
+// 先完成外部扩展的首次扫描/加载，再开始接收请求
+try {
+  await extensionManager.start();
+} catch (error) {
+  logger.error('Failed to start API extensions:', error, 'Server');
+}
 
 const app = createApp();
 
@@ -30,6 +38,7 @@ const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
 
   try {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await extensionManager.stop();
     await shutdownStats();
   } catch (error) {
     logger.error('Failed to shut down cleanly:', error, 'Server');

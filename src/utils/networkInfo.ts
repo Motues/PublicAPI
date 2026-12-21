@@ -8,9 +8,18 @@ export interface NetworkSetting {
   description: string;
 }
 
+export type NetworkWarningCode =
+  | 'trustProxyWithoutTrusted'
+  | 'cloudflareWithoutTrustProxy'
+  | 'invalidTrustProxy'
+  | 'invalidPublicOrigin'
+  | 'missingPublicOrigin';
+
 export interface NetworkInfo {
   settings: NetworkSetting[];
   warnings: string[];
+  /** 与 warnings 一一对应的稳定文案键，供多语言页面翻译 */
+  warningCodes: NetworkWarningCode[];
 }
 
 const hasEnv = (name: string): boolean => (process.env[name] ?? '').trim() !== '';
@@ -50,22 +59,28 @@ export const getNetworkInfo = (): NetworkInfo => {
   ];
 
   const warnings: string[] = [];
+  const warningCodes: NetworkWarningCode[] = [];
 
   if (config.trustProxy && config.trustedProxies.length === 0) {
     warnings.push('TRUST_PROXY=true 且未配置 TRUSTED_PROXIES：会信任任意来源的 X-Forwarded-For，公网直连时会绕过限流/登录锁定。');
+    warningCodes.push('trustProxyWithoutTrusted');
   }
   if (config.trustCloudflare && !config.trustProxy) {
     warnings.push('TRUST_CLOUDFLARE=true 但 TRUST_PROXY=false：CF-Connecting-IP 不会被使用。');
+    warningCodes.push('cloudflareWithoutTrustProxy');
   }
   if (hasEnv('TRUST_PROXY') && !['true', 'false', '1', '0'].includes((process.env.TRUST_PROXY ?? '').trim().toLowerCase())) {
     warnings.push('TRUST_PROXY 的值不是 true/false/1/0，当前按关闭处理。');
+    warningCodes.push('invalidTrustProxy');
   }
   if (hasEnv('PUBLIC_ORIGIN') && config.publicOrigin === '') {
     warnings.push('PUBLIC_ORIGIN 不是合法的 http(s) origin，当前按空值处理。');
+    warningCodes.push('invalidPublicOrigin');
   }
   if (config.publicOrigin === '' && !config.trustProxy) {
     warnings.push('未设置 PUBLIC_ORIGIN 且未开启 TRUST_PROXY：反向代理改写 Host 时，后台同源校验和表情绝对地址可能不正确。');
+    warningCodes.push('missingPublicOrigin');
   }
 
-  return { settings, warnings };
+  return { settings, warnings, warningCodes };
 };

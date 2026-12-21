@@ -67,6 +67,12 @@ export const config = {
   emojiOpen: process.env.EMOJI === 'open',
 
   /**
+   * 是否启用外部 API 扩展（运行时热重载）。
+   * 未开启时不扫描目录、不监听文件、不加载任何外部模块。
+   */
+  extensionsOpen: process.env.EXTENSIONS === 'open',
+
+  /**
    * 是否信任反向代理传来的客户端 IP 头。
    *
    * 默认 false：直接使用 socket 地址，任何 X-Forwarded-For / CF-Connecting-IP

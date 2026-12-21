@@ -14,6 +14,14 @@ import {
 import { getSystemInfo } from '../../utils/systemInfo.js';
 import { getNetworkInfo, type NetworkInfo } from '../../utils/networkInfo.js';
 import { escapeHtml, jsonForScript } from '../../utils/html.js';
+import { renderClientI18nScript } from '../../i18n/client.js';
+import {
+  htmlLangAttributes,
+  renderLanguageSwitcher,
+  resolveRequestLocale,
+  type RequestLocale,
+} from '../../i18n/http.js';
+import type { Translator } from '../../i18n/types.js';
 
 /**
  * 管理后台页面 /admin
@@ -145,12 +153,22 @@ const PAGE_STYLE = `
   .footer { margin-top: 25px; padding: 15px; border: 1px solid var(--border-color); text-align: center; font-size: 12px; color: var(--muted-color); }
   .footer a { color: var(--text-color); text-decoration: none; font-weight: bold; border-bottom: 1px solid var(--line-color); padding: 0 2px; transition: 0.2s; }
   .footer a:hover { color: var(--hover-text); background-color: var(--hover-bg); border-bottom-color: var(--hover-bg); }
+  .footer-lang { margin-top: 8px; }
+  .lang-switch { display: inline-flex; align-items: center; gap: 6px; }
+  .lang-switch .lang-link { color: inherit; text-decoration: none; opacity: 0.75; font-weight: normal; border: 0; padding: 0; background: none; }
+  .lang-switch .lang-link:hover { color: inherit; background: none; border: 0; opacity: 1; text-decoration: underline; }
+  .lang-switch .lang-link.active { opacity: 1; font-weight: bold; }
+  .lang-switch .lang-sep { opacity: 0.4; }
   hr { border: 0; border-top: 1px dashed var(--line-color); margin: 20px 0; }
   @media (max-width: 640px) { .svc-head { display: none; } .svc-row { grid-template-columns: 1fr; border: 1px dashed var(--line-color); padding: 10px; } .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bar-row { grid-template-columns: 72px minmax(0, 1fr) 64px; } .bar-share { display: none; } }
 `;
 
 /** 客户端公共方法 */
 const CLIENT_HELPERS = `
+  function tr(key, params) {
+    return window.__i18n ? window.__i18n.t(key, params) : key;
+  }
+
   function setMsg(el, text, ok) {
     if (!el) return;
     el.textContent = text || '';
@@ -173,7 +191,7 @@ const CLIENT_HELPERS = `
       return null;
     }
     if (!res.ok) {
-      const err = new Error(data.error || ('请求失败 (' + res.status + ')'));
+      const err = new Error(data.error || tr('admin.js.requestFailed', { status: res.status }));
       err.retryAfter = data.retryAfter || 0;
       throw err;
     }
@@ -198,7 +216,7 @@ const LOGIN_SCRIPT = `
     let left = seconds;
     button.disabled = true;
     input.disabled = true;
-    setMsg(msg, '[LOCKED] 失败次数过多，请在 ' + left + ' 秒后重试', false);
+    setMsg(msg, tr('admin.login.locked', { seconds: left }), false);
     const timer = setInterval(function () {
       left -= 1;
       if (left <= 0) {
@@ -206,10 +224,10 @@ const LOGIN_SCRIPT = `
         locked = false;
         button.disabled = false;
         input.disabled = false;
-        setMsg(msg, '可以重新尝试登录', null);
+        setMsg(msg, tr('admin.login.js.retry'), null);
         return;
       }
-      setMsg(msg, '[LOCKED] 失败次数过多，请在 ' + left + ' 秒后重试', false);
+      setMsg(msg, tr('admin.login.locked', { seconds: left }), false);
     }, 1000);
   }
 
@@ -218,11 +236,11 @@ const LOGIN_SCRIPT = `
     if (locked) return;
 
     button.disabled = true;
-    setMsg(msg, '验证中…', null);
+    setMsg(msg, tr('admin.login.js.verifying'), null);
 
     try {
       await adminFetch('/login', { method: 'POST', body: { password: input.value } });
-      setMsg(msg, '[OK] 验证通过，正在进入控制台…', true);
+      setMsg(msg, tr('admin.login.js.success'), true);
       location.reload();
     } catch (error) {
       if (error.retryAfter > 0) {
@@ -255,17 +273,17 @@ const SETUP_SCRIPT = `
     event.preventDefault();
 
     if (passwordInput.value !== confirmInput.value) {
-      setMsg(msg, '[FAIL] 两次输入的密码不一致', false);
+      setMsg(msg, tr('admin.setup.js.passwordMismatch'), false);
       return;
     }
     if (tokenInput && tokenInput.value.trim() === '') {
-      setMsg(msg, '[FAIL] 请填写服务端日志中的初始化令牌', false);
+      setMsg(msg, tr('admin.setup.js.tokenRequired'), false);
       tokenInput.focus();
       return;
     }
 
     button.disabled = true;
-    setMsg(msg, '正在保存…', null);
+    setMsg(msg, tr('admin.setup.js.saving'), null);
 
     try {
       await adminFetch('/setup', {
@@ -276,7 +294,7 @@ const SETUP_SCRIPT = `
           setupToken: tokenInput ? tokenInput.value.trim() : '',
         },
       });
-      setMsg(msg, '[OK] 初始化完成，正在进入控制台…', true);
+      setMsg(msg, tr('admin.setup.js.success'), true);
       location.reload();
     } catch (error) {
       setMsg(msg, '[FAIL] ' + error.message, false);
@@ -333,11 +351,11 @@ const PANEL_SCRIPT = `
       const descriptions = siteDescriptionInput.value.split('\\n').map(function (line) { return line.trim(); }).filter(function (line) { return line !== ''; });
 
       if (descriptions.length === 0) {
-        setMsg(msg, '[FAIL] 描述至少需要保留一条内容', false);
+        setMsg(msg, tr('admin.panel.site.js.descriptionRequired'), false);
         return;
       }
 
-      setMsg(msg, '保存中…', null);
+      setMsg(msg, tr('admin.panel.site.js.saving'), null);
       try {
         await adminFetch('/config/site', {
           method: 'PUT',
@@ -347,7 +365,7 @@ const PANEL_SCRIPT = `
             footer: siteFooterInput.value,
           },
         });
-        setMsg(msg, '[OK] 已保存，首页实时生效', true);
+        setMsg(msg, tr('admin.panel.site.js.saved'), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -364,7 +382,7 @@ const PANEL_SCRIPT = `
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.className = 'svc-name';
-    nameInput.placeholder = '[Web] 服务名称';
+    nameInput.placeholder = tr('admin.panel.services.js.namePlaceholder');
     nameInput.maxLength = 100;
 
     const urlInput = document.createElement('input');
@@ -385,7 +403,7 @@ const PANEL_SCRIPT = `
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'btn danger svc-del';
-    removeButton.textContent = '删除';
+    removeButton.textContent = tr('admin.panel.services.js.delete');
     removeButton.addEventListener('click', function () { row.remove(); });
 
     nameInput.value = (service && service.name) || '';
@@ -425,15 +443,15 @@ const PANEL_SCRIPT = `
 
       const invalid = services.find(function (service) { return service.name === '' || service.url === ''; });
       if (invalid) {
-        setMsg(msg, '[FAIL] 服务名称和链接都不能为空', false);
+        setMsg(msg, tr('admin.panel.services.js.nameAndUrlRequired'), false);
         return;
       }
 
       saveButton.disabled = true;
-      setMsg(msg, '保存中…', null);
+      setMsg(msg, tr('admin.panel.services.js.saving'), null);
       try {
         await adminFetch('/config/services', { method: 'PUT', body: { services: services } });
-        setMsg(msg, '[OK] 已保存 ' + services.length + ' 项，首页实时生效', true);
+        setMsg(msg, tr('admin.panel.services.js.saved', { count: services.length }), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -448,7 +466,7 @@ const PANEL_SCRIPT = `
     function updateCookieHint() {
       cookieInput.value = '';
       cookieInput.placeholder = cookieStatus.cookieConfigured
-        ? '已配置（' + (cookieStatus.cookiePreview || '****') + '），留空保持不变；粘贴新值会覆盖'
+        ? tr('admin.panel.meting.js.configuredPlaceholder', { preview: cookieStatus.cookiePreview || '****' })
         : 'MUSIC_U=...; __csrf=...';
     }
     updateCookieHint();
@@ -457,7 +475,7 @@ const PANEL_SCRIPT = `
     saveMetingButton.addEventListener('click', async function () {
       const msg = document.getElementById('meting-msg');
       saveMetingButton.disabled = true;
-      setMsg(msg, '保存中…', null);
+      setMsg(msg, tr('admin.panel.meting.js.saving'), null);
       try {
         const payload = await adminFetch('/config/meting', {
           method: 'PUT',
@@ -465,7 +483,7 @@ const PANEL_SCRIPT = `
         });
         cookieStatus = (payload && payload.data) || {};
         updateCookieHint();
-        setMsg(msg, '[OK] 已保存，音乐缓存已清理', true);
+        setMsg(msg, tr('admin.panel.meting.js.saved'), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -477,7 +495,7 @@ const PANEL_SCRIPT = `
       clearMetingButton.addEventListener('click', async function () {
         const msg = document.getElementById('meting-msg');
         clearMetingButton.disabled = true;
-        setMsg(msg, '清除中…', null);
+        setMsg(msg, tr('admin.panel.meting.js.clearing'), null);
         try {
           const payload = await adminFetch('/config/meting', {
             method: 'PUT',
@@ -485,7 +503,7 @@ const PANEL_SCRIPT = `
           });
           cookieStatus = (payload && payload.data) || {};
           updateCookieHint();
-          setMsg(msg, '[OK] 已清除网易云 Cookie', true);
+          setMsg(msg, tr('admin.panel.meting.js.cleared'), true);
         } catch (error) {
           setMsg(msg, '[FAIL] ' + error.message, false);
         }
@@ -503,14 +521,14 @@ const PANEL_SCRIPT = `
     saveBaseUrlButton.addEventListener('click', async function () {
       const msg = document.getElementById('emoji-base-url-msg');
       saveBaseUrlButton.disabled = true;
-      setMsg(msg, '保存中…', null);
+      setMsg(msg, tr('admin.panel.meting.js.saving'), null);
       try {
         const payload = await adminFetch('/config/site', {
           method: 'PUT',
           body: { emojiBaseUrl: baseUrlInput.value },
         });
         baseUrlInput.value = (payload && payload.data && payload.data.emojiBaseUrl) || '';
-        setMsg(msg, '[OK] 已保存，表情接口缓存已清理', true);
+        setMsg(msg, tr('admin.panel.emoji.js.saved'), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -529,9 +547,9 @@ const PANEL_SCRIPT = `
       formatEmojiButton.addEventListener('click', function () {
         try {
           emojiEditor.value = JSON.stringify(JSON.parse(emojiEditor.value), null, 2);
-          setMsg(emojiMsg, '[OK] 已格式化', true);
+          setMsg(emojiMsg, tr('admin.panel.emoji.js.formatted'), true);
         } catch (error) {
-          setMsg(emojiMsg, '[FAIL] JSON 格式错误：' + error.message, false);
+          setMsg(emojiMsg, tr('admin.panel.emoji.js.jsonError', { message: error.message }), false);
         }
       });
     }
@@ -540,11 +558,11 @@ const PANEL_SCRIPT = `
     if (reloadEmojiButton) {
       reloadEmojiButton.addEventListener('click', async function () {
         reloadEmojiButton.disabled = true;
-        setMsg(emojiMsg, '载入中…', null);
+        setMsg(emojiMsg, tr('admin.panel.emoji.reloading'), null);
         try {
           const config = await adminFetch('/config');
           emojiEditor.value = JSON.stringify((config && config.emoji) || {}, null, 2);
-          setMsg(emojiMsg, '[OK] 已重新载入服务端数据', true);
+          setMsg(emojiMsg, tr('admin.panel.emoji.js.reloaded'), true);
         } catch (error) {
           setMsg(emojiMsg, '[FAIL] ' + error.message, false);
         }
@@ -558,15 +576,15 @@ const PANEL_SCRIPT = `
       try {
         parsed = JSON.parse(emojiEditor.value);
       } catch (error) {
-        setMsg(emojiMsg, '[FAIL] JSON 格式错误：' + error.message, false);
+        setMsg(emojiMsg, tr('admin.panel.emoji.js.jsonError', { message: error.message }), false);
         return;
       }
 
       saveEmojiButton.disabled = true;
-      setMsg(emojiMsg, '保存中…', null);
+      setMsg(emojiMsg, tr('admin.panel.emoji.js.saving'), null);
       try {
         await adminFetch('/config/emoji', { method: 'PUT', body: { emoji: parsed } });
-        setMsg(emojiMsg, '[OK] 已保存，表情接口缓存已清理', true);
+        setMsg(emojiMsg, tr('admin.panel.emoji.js.saved'), true);
       } catch (error) {
         setMsg(emojiMsg, '[FAIL] ' + error.message, false);
       }
@@ -604,9 +622,9 @@ const PANEL_SCRIPT = `
       const days = Math.floor(seconds / 86400);
       const hours = Math.floor((seconds % 86400) / 3600);
       const minutes = Math.floor((seconds % 3600) / 60);
-      if (days > 0) return days + ' 天 ' + hours + ' 小时';
-      if (hours > 0) return hours + ' 小时 ' + minutes + ' 分';
-      return minutes + ' 分钟';
+      if (days > 0) return tr('admin.panel.analytics.js.daysHours', { days: days, hours: hours });
+      if (hours > 0) return tr('admin.panel.analytics.js.hoursMinutes', { hours: hours, minutes: minutes });
+      return tr('admin.panel.analytics.js.minutes', { minutes: minutes });
     }
 
     function endpointLabel(name) {
@@ -616,7 +634,7 @@ const PANEL_SCRIPT = `
 
     function renderTrend(daily) {
       if (!daily || daily.length === 0) {
-        trendChart.innerHTML = '<div class="chart-empty">暂无数据</div>';
+        trendChart.innerHTML = '<div class="chart-empty">' + tr('admin.panel.analytics.js.noData') + '</div>';
         return;
       }
 
@@ -652,7 +670,7 @@ const PANEL_SCRIPT = `
 
         // 每列包一层 <g>，用透明矩形覆盖整列，hover 时高亮该天的柱子
         bars += '<g class="chart-col">';
-        bars += '<title>' + item.date + '：' + formatNumber(item.count) + ' 次</title>';
+        bars += '<title>' + tr('admin.panel.analytics.js.dayCount', { date: item.date, count: formatNumber(item.count) }) + '</title>';
         bars += '<rect class="chart-hit" x="' + columnX.toFixed(1) + '" y="' + padTop + '" width="' + barWidth.toFixed(1) + '" height="' + plotHeight + '" />';
         bars += '<rect class="chart-bar" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + rectWidth.toFixed(1) + '" height="' + barHeight.toFixed(1) + '" opacity="0.85" />';
         bars += '</g>';
@@ -662,12 +680,12 @@ const PANEL_SCRIPT = `
         }
       });
 
-      trendChart.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="按日调用趋势">' + grid + bars + labels + '</svg>';
+      trendChart.innerHTML = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + tr('admin.panel.analytics.js.trendAria') + '">' + grid + bars + labels + '</svg>';
     }
 
     function renderEndpoints(endpoints) {
       if (!endpoints || endpoints.length === 0) {
-        endpointChart.innerHTML = '<div class="chart-empty">暂无端点数据（本版本上线后开始累积）</div>';
+        endpointChart.innerHTML = '<div class="chart-empty">' + tr('admin.panel.analytics.js.noEndpoints') + '</div>';
         return;
       }
 
@@ -676,7 +694,7 @@ const PANEL_SCRIPT = `
         return '<div class="bar-row">' +
           '<span class="bar-name">' + escapeText(endpointLabel(endpoint.name)) + '</span>' +
           '<span class="bar-track"><span class="bar-fill" style="width:' + percent.toFixed(1) + '%"></span></span>' +
-          '<span class="bar-value">' + formatNumber(endpoint.count) + ' 次</span>' +
+          '<span class="bar-value">' + tr('admin.panel.analytics.js.count', { count: formatNumber(endpoint.count) }) + '</span>' +
           '<span class="bar-share">' + (endpoint.share * 100).toFixed(1) + '%</span>' +
           '</div>';
       }).join('');
@@ -694,7 +712,11 @@ const PANEL_SCRIPT = `
       renderEndpoints(data.endpoints);
       setMsg(
         analyticsMsg,
-        '[OK] 近 ' + data.days + ' 天区间调用 ' + formatNumber(data.rangeTotal) + ' 次' + (cached ? '（缓存）' : ''),
+        tr('admin.panel.analytics.js.rangeSummary', {
+          days: data.days,
+          total: formatNumber(data.rangeTotal),
+          cached: cached ? tr('admin.panel.analytics.js.cached') : '',
+        }),
         true
       );
     }
@@ -717,7 +739,7 @@ const PANEL_SCRIPT = `
 
       // 切换区间时保留已有图表，避免面板高度塌缩造成“整页刷新”的观感
       if (refreshButton) refreshButton.disabled = true;
-      setMsg(analyticsMsg, '载入中…', null);
+      setMsg(analyticsMsg, tr('admin.panel.analytics.js.loading'), null);
 
       try {
         const data = await adminFetch('/analytics?days=' + days);
@@ -729,8 +751,8 @@ const PANEL_SCRIPT = `
         if (requestId !== analyticsRequest) return;
         setMsg(analyticsMsg, '[FAIL] ' + error.message, false);
         if (trendChart.querySelector('svg') === null) {
-          trendChart.innerHTML = '<div class="chart-empty">载入失败</div>';
-          endpointChart.innerHTML = '<div class="chart-empty">载入失败</div>';
+          trendChart.innerHTML = '<div class="chart-empty">' + tr('admin.panel.analytics.js.loadFailed') + '</div>';
+          endpointChart.innerHTML = '<div class="chart-empty">' + tr('admin.panel.analytics.js.loadFailed') + '</div>';
         }
       } finally {
         if (requestId === analyticsRequest && refreshButton) refreshButton.disabled = false;
@@ -754,6 +776,126 @@ const PANEL_SCRIPT = `
     }
   }
 
+  // ---- API 扩展 ----
+  const extensionsTab = document.querySelector('.tab[data-tab="extensions"]');
+  const extensionsBody = document.getElementById('extensions-body');
+  if (extensionsTab && extensionsBody) {
+    const extensionsMsg = document.getElementById('extensions-msg');
+    const refreshExtensionsButton = document.getElementById('refresh-extensions');
+    const reloadExtensionsButton = document.getElementById('reload-extensions');
+    let extensionsLoaded = false;
+
+    function renderExtensions(data) {
+      extensionsBody.innerHTML = '';
+      const summary = document.createElement('div');
+      summary.className = 'hint';
+      summary.textContent = (data.enabled
+          ? tr('admin.panel.extensions.js.summaryEnabled')
+          : tr('admin.panel.extensions.js.summaryDisabled')) +
+        tr('admin.panel.extensions.js.summaryDir') + (data.extensionsDir || '-') +
+        tr('admin.panel.extensions.js.summaryConfig') + (data.configPath || '-');
+      extensionsBody.appendChild(summary);
+
+      const list = data.extensions || [];
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.textContent = tr('admin.panel.extensions.js.empty');
+        extensionsBody.appendChild(empty);
+        if (reloadExtensionsButton) reloadExtensionsButton.disabled = !data.enabled;
+        return;
+      }
+
+      list.forEach(function (item) {
+        const row = document.createElement('div');
+        row.className = 'stats-row';
+        row.style.alignItems = 'flex-start';
+        const label = document.createElement('span');
+        label.className = 'stats-label';
+        label.textContent = item.id + (item.kind === 'builtin' ? tr('admin.panel.extensions.js.builtin') : '') + ' · ' + item.status;
+        const value = document.createElement('span');
+        value.className = 'stats-value';
+        value.style.textAlign = 'right';
+        value.textContent = item.basePath + (item.version ? ' · v' + item.version : '');
+        if (item.status === 'failed' || item.error) value.style.color = 'var(--danger-color)';
+        row.appendChild(label);
+        row.appendChild(value);
+        extensionsBody.appendChild(row);
+
+        const detail = document.createElement('div');
+        detail.className = 'hint';
+        detail.style.marginTop = '-4px';
+        detail.style.marginBottom = '10px';
+        const parts = [];
+        if (item.name) parts.push(item.name);
+        if (item.description) parts.push(item.description);
+        if (item.enabled === false) parts.push(tr('admin.panel.extensions.js.disabled'));
+        if (item.loadedAt) parts.push(tr('admin.panel.extensions.js.loadedAt', { time: item.loadedAt }));
+        if (item.lastReloadAt) parts.push(tr('admin.panel.extensions.js.lastReloadAt', { time: item.lastReloadAt }));
+        if (item.error) parts.push(tr('admin.panel.extensions.js.error', { message: item.error }));
+        detail.textContent = parts.join(' · ') || '-';
+        if (item.error) detail.style.color = 'var(--danger-color)';
+        extensionsBody.appendChild(detail);
+      });
+
+      if (reloadExtensionsButton) reloadExtensionsButton.disabled = !data.enabled;
+    }
+
+    async function loadExtensions() {
+      try {
+        const data = await adminFetch('/extensions');
+        if (data) {
+          renderExtensions(data);
+          setMsg(extensionsMsg, '', null);
+        }
+      } catch (error) {
+        setMsg(extensionsMsg, '[FAIL] ' + error.message, false);
+      }
+    }
+
+    extensionsTab.addEventListener('click', function () {
+      if (!extensionsLoaded) {
+        extensionsLoaded = true;
+        loadExtensions();
+      }
+    });
+
+    if (refreshExtensionsButton) {
+      refreshExtensionsButton.addEventListener('click', function () {
+        loadExtensions();
+      });
+    }
+
+    if (reloadExtensionsButton) {
+      reloadExtensionsButton.addEventListener('click', async function () {
+        setMsg(extensionsMsg, tr('admin.panel.extensions.js.reloading'), null);
+        reloadExtensionsButton.disabled = true;
+        try {
+          const result = await adminFetch('/extensions/reload', { method: 'POST', body: {} });
+          const failed = (result && result.failed) || [];
+          const reloaded = (result && result.reloaded) || [];
+          if (failed.length > 0) {
+            setMsg(
+              extensionsMsg,
+              tr('admin.panel.extensions.js.reloadFailed', {
+                reloaded: reloaded.length,
+                failed: failed.length,
+                details: failed.map(function (item) { return item.id + ' (' + item.error + ')'; }).join('; '),
+              }),
+              false
+            );
+          } else {
+            setMsg(extensionsMsg, tr('admin.panel.extensions.js.reloaded', { count: reloaded.length }), true);
+          }
+          await loadExtensions();
+        } catch (error) {
+          setMsg(extensionsMsg, '[FAIL] ' + error.message, false);
+          reloadExtensionsButton.disabled = false;
+        }
+      });
+    }
+  }
+
   // ---- 修改密码 ----
   const passwordForm = document.getElementById('password-form');
   if (passwordForm) {
@@ -765,11 +907,11 @@ const PANEL_SCRIPT = `
       const confirmInput = document.getElementById('password-confirm');
 
       if (newInput.value !== confirmInput.value) {
-        setMsg(msg, '[FAIL] 两次输入的新密码不一致', false);
+        setMsg(msg, tr('admin.panel.security.js.mismatch'), false);
         return;
       }
 
-      setMsg(msg, '保存中…', null);
+      setMsg(msg, tr('admin.panel.security.js.saving'), null);
       try {
         await adminFetch('/password', {
           method: 'POST',
@@ -782,7 +924,7 @@ const PANEL_SCRIPT = `
         currentInput.value = '';
         newInput.value = '';
         confirmInput.value = '';
-        setMsg(msg, '[OK] 密码已更新，其他设备的会话已失效', true);
+        setMsg(msg, tr('admin.panel.security.js.updated'), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -795,10 +937,13 @@ const PANEL_SCRIPT = `
     clearCacheButton.addEventListener('click', async function () {
       const msg = document.getElementById('cache-msg');
       clearCacheButton.disabled = true;
-      setMsg(msg, '清理中…', null);
+      setMsg(msg, tr('admin.panel.security.clearCacheJs.clearing'), null);
       try {
         const data = await adminFetch('/cache/clear', { method: 'POST' });
-        setMsg(msg, '[OK] 已清理响应缓存 ' + data.clearedResponses + ' 条 / 音乐信息 ' + data.clearedSongs + ' 条', true);
+        setMsg(msg, tr('admin.panel.security.clearCacheJs.cleared', {
+          responses: data.clearedResponses,
+          songs: data.clearedSongs,
+        }), true);
       } catch (error) {
         setMsg(msg, '[FAIL] ' + error.message, false);
       }
@@ -809,8 +954,14 @@ const PANEL_SCRIPT = `
 `;
 
 /** 页面外壳，复用首页的终端风格 */
-const pageShell = (title: string, body: string, script: string): string => `<!DOCTYPE html>
-<html lang="zh-CN">
+const pageShell = (
+  c: Context,
+  currentLocale: RequestLocale,
+  title: string,
+  body: string,
+  script: string,
+): string => `<!DOCTYPE html>
+<html ${htmlLangAttributes(currentLocale)}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -827,75 +978,79 @@ ${body}
     © ${new Date().getFullYear()} <a href="https://github.com/Motues/PublicAPI" target="_blank">Public API</a>
     <br>
     <span style="opacity: 0.8; margin-top: 8px; display: inline-block;">
-      [ADMIN] 该入口不会出现在首页，请妥善保管地址与密码
+      ${escapeHtml(currentLocale.t('admin.footerNote'))}
     </span>
+    <div class="footer-lang">${renderLanguageSwitcher(c, currentLocale)}</div>
   </div>
+${renderClientI18nScript(currentLocale.code)}
 ${script ? `  <script>${script}</script>` : ''}
 </body>
 </html>`;
 
-const passwordSourceLabel = (source: PasswordSource): string => {
+const passwordSourceLabel = (source: PasswordSource, tr: Translator): string => {
   switch (source) {
     case 'env-password':
-      return '环境变量 ADMIN_PASSWORD';
+      return tr('admin.passwordSources.envPassword');
     case 'env-hash':
-      return '环境变量 ADMIN_PASSWORD_HASH';
+      return tr('admin.passwordSources.envHash');
     case 'file':
       return 'data/config/admin.json';
     default:
-      return '未配置';
+      return tr('admin.passwordSources.unset');
   }
 };
 
 /** 登录视图 */
-const loginView = (siteName: string, lockSeconds: number): string => `
+const loginView = (siteName: string, lockSeconds: number, tr: Translator): string => `
   <div class="box">
-    <div class="box-title">[ADMIN] 身份验证</div>
+    <div class="box-title">${escapeHtml(tr('admin.login.boxTitle'))}</div>
     <div class="sys-header">
       <div class="sys-title">${siteName}</div>
-      <div class="sys-desc">管理控制台 · 需要管理员密码</div>
+      <div class="sys-desc">${escapeHtml(tr('admin.login.desc'))}</div>
     </div>
     <form id="login-form">
       <div class="field">
-        <label class="stats-label" for="login-password">管理员密码</label>
+        <label class="stats-label" for="login-password">${escapeHtml(tr('admin.login.passwordLabel'))}</label>
         <input id="login-password" type="password" autocomplete="current-password" autofocus>
       </div>
       <div class="actions">
-        <button class="btn primary" type="submit" id="login-submit">登录</button>
-        <span class="msg" id="login-msg">${lockSeconds > 0 ? `[LOCKED] 失败次数过多，请在 ${lockSeconds} 秒后重试` : ''}</span>
+        <button class="btn primary" type="submit" id="login-submit">${escapeHtml(tr('admin.login.submit'))}</button>
+        <span class="msg" id="login-msg">${lockSeconds > 0 ? escapeHtml(tr('admin.login.locked', { seconds: lockSeconds })) : ''}</span>
       </div>
     </form>
-    <div class="hint">* 密码来源：环境变量 ADMIN_PASSWORD / ADMIN_PASSWORD_HASH，或 data/config/admin.json</div>
+    <div class="hint">${escapeHtml(tr('admin.login.hint'))}</div>
   </div>
 `;
 
 /** 初始化密码视图（仅本机/内网） */
-const setupView = (siteName: string): string => `
+const setupView = (siteName: string, tr: Translator): string => `
   <div class="box">
-    <div class="box-title">[SETUP] 初始化管理员密码</div>
+    <div class="box-title">${escapeHtml(tr('admin.setup.boxTitle'))}</div>
     <div class="sys-header">
       <div class="sys-title">${siteName}</div>
-      <div class="sys-desc">首次使用 · 请设置管理后台密码</div>
+      <div class="sys-desc">${escapeHtml(tr('admin.setup.desc'))}</div>
     </div>
     <div class="notice">
-      当前未配置任何管理员密码。设置后将写入 <b>data/config/admin.json</b>（scrypt 哈希存储），也可以改为在环境变量中配置。<br>
-      首次初始化需要服务端日志中的 <b>Admin setup token</b>，或在环境变量中设置 <code>ADMIN_SETUP_TOKEN</code>。
+      ${escapeHtml(tr('admin.setup.noticeLine1', { file: 'data/config/admin.json' })).replace('data/config/admin.json', '<b>data/config/admin.json</b>')}<br>
+      ${escapeHtml(tr('admin.setup.noticeLine2', { token: 'Admin setup token', env: 'ADMIN_SETUP_TOKEN' }))
+        .replace('Admin setup token', '<b>Admin setup token</b>')
+        .replace('ADMIN_SETUP_TOKEN', '<code>ADMIN_SETUP_TOKEN</code>')}
     </div>
     <form id="setup-form">
       <div class="field">
-        <label class="stats-label" for="setup-token">初始化令牌</label>
+        <label class="stats-label" for="setup-token">${escapeHtml(tr('admin.setup.tokenLabel'))}</label>
         <input id="setup-token" type="text" autocomplete="off" spellcheck="false" autofocus>
       </div>
       <div class="field">
-        <label class="stats-label" for="setup-password">新密码（至少 8 位）</label>
+        <label class="stats-label" for="setup-password">${escapeHtml(tr('admin.setup.passwordLabel'))}</label>
         <input id="setup-password" type="password" autocomplete="new-password">
       </div>
       <div class="field">
-        <label class="stats-label" for="setup-confirm">确认密码</label>
+        <label class="stats-label" for="setup-confirm">${escapeHtml(tr('admin.setup.confirmLabel'))}</label>
         <input id="setup-confirm" type="password" autocomplete="new-password">
       </div>
       <div class="actions">
-        <button class="btn primary" type="submit" id="setup-submit">设置密码并进入</button>
+        <button class="btn primary" type="submit" id="setup-submit">${escapeHtml(tr('admin.setup.submit'))}</button>
         <span class="msg" id="setup-msg"></span>
       </div>
     </form>
@@ -903,23 +1058,22 @@ const setupView = (siteName: string): string => `
 `;
 
 /** 未配置密码但来源不安全的提示视图 */
-const setupBlockedView = (siteName: string): string => `
+const setupBlockedView = (siteName: string, tr: Translator): string => `
   <div class="box">
-    <div class="box-title">[SETUP] 尚未配置管理员密码</div>
+    <div class="box-title">${escapeHtml(tr('admin.setupBlocked.boxTitle'))}</div>
     <div class="sys-header">
       <div class="sys-title">${siteName}</div>
-      <div class="sys-desc">管理控制台暂不可用</div>
+      <div class="sys-desc">${escapeHtml(tr('admin.setupBlocked.desc'))}</div>
     </div>
     <div class="notice">
-      出于安全考虑，密码初始化只允许本机或内网地址访问。请在环境变量中配置管理员密码后重启服务：
+      ${escapeHtml(tr('admin.setupBlocked.notice'))}
     </div>
     <div class="field">
-      <label class="stats-label">.env 或 docker 环境变量</label>
-      <textarea rows="3" readonly>ADMIN_PASSWORD=你的密码
-# 或使用哈希（推荐）：ADMIN_PASSWORD_HASH=scrypt$salt$hash</textarea>
+      <label class="stats-label">${escapeHtml(tr('admin.setupBlocked.envLabel'))}</label>
+      <textarea rows="3" readonly>${escapeHtml(tr('admin.setupBlocked.sample'))}</textarea>
     </div>
     <div class="hint">
-      * 如确需从公网完成初始化，可临时设置 ADMIN_SETUP_REMOTE=true 后重启服务，初始化完成后请立即移除。
+      ${escapeHtml(tr('admin.setupBlocked.hint'))}
     </div>
   </div>
 `;
@@ -938,19 +1092,30 @@ interface PanelOptions {
 }
 
 /** 控制台视图 */
-const panelView = (options: PanelOptions): string => {
+const panelView = (options: PanelOptions, tr: Translator): string => {
   const { site, passwordSource, passwordFromEnv, sessionTtlMinutes, stats, system, network } = options;
 
-  const networkRows = network.settings.map((setting) => `
+  const networkRows = network.settings.map((setting) => {
+    const source = setting.source === '环境变量'
+      ? tr('admin.panel.network.sourceEnv')
+      : tr('admin.panel.network.sourceDefault');
+    const value = setting.value === '（空）'
+      ? tr('admin.panel.network.empty')
+      : setting.value.startsWith('（空')
+        ? tr('admin.panel.network.emptyDerived')
+        : setting.value;
+    const description = tr('admin.panel.network.settings.' + setting.key + '.description');
+    return `
     <div class="stats-row">
       <span class="stats-label">${escapeHtml(setting.key)}</span>
-      <span class="stats-value"><b>${escapeHtml(setting.value)}</b> <small style="color: var(--subtle-color);">${setting.source}</small></span>
+      <span class="stats-value"><b>${escapeHtml(value)}</b> <small style="color: var(--subtle-color);">${escapeHtml(source)}</small></span>
     </div>
-    <div class="hint" style="margin-top: -4px; margin-bottom: 10px;">${escapeHtml(setting.description)}</div>`).join('');
+    <div class="hint" style="margin-top: -4px; margin-bottom: 10px;">${escapeHtml(description)}</div>`;
+  }).join('');
 
-  const networkWarnings = network.warnings.length > 0
+  const networkWarnings = network.warningCodes.length > 0
     ? `<div class="notice" style="border-left-color: var(--danger-color); color: var(--danger-color);">
-        ${network.warnings.map((warning) => `<div>⚠ ${escapeHtml(warning)}</div>`).join('')}
+        ${network.warningCodes.map((code) => `<div>⚠ ${escapeHtml(tr('admin.panel.network.warnings.' + code))}</div>`).join('')}
       </div>`
     : '';
 
@@ -963,91 +1128,91 @@ const panelView = (options: PanelOptions): string => {
 
   const securityBody = passwordFromEnv
     ? `<div class="notice">
-        当前密码由 ${escapeHtml(passwordSourceLabel(passwordSource))} 控制，无法在后台修改。<br>
-        如需更换密码，请修改环境变量后重启服务（docker 用户可修改 compose 文件中的 environment）。
+        ${tr('admin.panel.security.envControlled', { source: escapeHtml(passwordSourceLabel(passwordSource, tr)) })}
        </div>`
     : `<form id="password-form">
         <div class="field">
-          <label class="stats-label" for="password-current">当前密码</label>
+          <label class="stats-label" for="password-current">${escapeHtml(tr('admin.panel.security.currentPassword'))}</label>
           <input id="password-current" type="password" autocomplete="current-password">
         </div>
         <div class="field">
-          <label class="stats-label" for="password-new">新密码（至少 8 位）</label>
+          <label class="stats-label" for="password-new">${escapeHtml(tr('admin.panel.security.newPassword'))}</label>
           <input id="password-new" type="password" autocomplete="new-password">
         </div>
         <div class="field">
-          <label class="stats-label" for="password-confirm">确认新密码</label>
+          <label class="stats-label" for="password-confirm">${escapeHtml(tr('admin.panel.security.confirmPassword'))}</label>
           <input id="password-confirm" type="password" autocomplete="new-password">
         </div>
         <div class="actions">
-          <button class="btn primary" type="submit">更新密码</button>
+          <button class="btn primary" type="submit">${escapeHtml(tr('admin.panel.security.update'))}</button>
           <span class="msg" id="password-msg"></span>
         </div>
-        <div class="hint">* 密码以 scrypt 哈希保存在 data/config/admin.json；更新后其他设备上的会话会立即失效。</div>
+        <div class="hint">${escapeHtml(tr('admin.panel.security.hint'))}</div>
       </form>`;
 
   return `
   <div class="box">
-    <div class="box-title">[ADMIN] 管理控制台</div>
+    <div class="box-title">${escapeHtml(tr('admin.panel.boxTitle'))}</div>
     <div class="sys-header">
-      <div class="sys-title">${escapeHtml(site.siteName || 'Public API Server')}</div>
-      <div class="sys-desc">配置修改后立即生效，无需重启服务</div>
+      <div class="sys-title">${escapeHtml(site.siteName || tr('admin.defaultSiteName'))}</div>
+      <div class="sys-desc">${escapeHtml(tr('admin.panel.desc'))}</div>
     </div>
-    <div>登录状态: <span style="float:right; color: var(--success-color);">[AUTHENTICATED]</span></div>
-    <div>密码来源: <span style="float:right">${escapeHtml(passwordSourceLabel(passwordSource))}</span></div>
-    <div>会话有效期: <span style="float:right">${sessionTtlMinutes} 分钟</span></div>
+    <div>${escapeHtml(tr('admin.panel.authStatus'))} <span style="float:right; color: var(--success-color);">${escapeHtml(tr('admin.panel.authOk'))}</span></div>
+    <div>${escapeHtml(tr('admin.panel.passwordSource'))} <span style="float:right">${escapeHtml(passwordSourceLabel(passwordSource, tr))}</span></div>
+    <div>${escapeHtml(tr('admin.panel.sessionTtl'))} <span style="float:right">${escapeHtml(tr('admin.panel.sessionTtlValue', { minutes: sessionTtlMinutes }))}</span></div>
     <div class="stats-info">
       <div class="stats-row">
-        <span class="stats-label">总请求数</span>
-        <span class="stats-value"><b>${stats.total}</b> 次</span>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.totalRequests'))}</span>
+        <span class="stats-value"><b>${stats.total}</b>${escapeHtml(tr('home.requestCountSuffix'))}</span>
       </div>
       <div class="stats-row">
-        <span class="stats-label">今日请求数</span>
-        <span class="stats-value"><b>${stats.today}</b> 次</span>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.todayRequests'))}</span>
+        <span class="stats-value"><b>${stats.today}</b>${escapeHtml(tr('home.requestCountSuffix'))}</span>
       </div>
       <div class="stats-row">
-        <span class="stats-label">操作系统</span>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.os'))}</span>
         <span class="stats-value">${escapeHtml(system.osName)}</span>
       </div>
       <div class="stats-row">
-        <span class="stats-label">运行环境</span>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.runtime'))}</span>
         <span class="stats-value">Node ${escapeHtml(system.nodeVersion)} / Hono</span>
       </div>
     </div>
     <div class="actions">
-      <a class="btn" href="/" target="_blank">查看首页</a>
-      <button class="btn danger" type="button" id="logout">退出登录</button>
+      <a class="btn" href="/" target="_blank">${escapeHtml(tr('admin.panel.viewHome'))}</a>
+      <button class="btn danger" type="button" id="logout">${escapeHtml(tr('admin.panel.logout'))}</button>
     </div>
   </div>
 
   <div class="tabs">
-    <button class="tab active" type="button" data-tab="site">[SITE] 站点信息</button>
-    <button class="tab" type="button" data-tab="services">[LIST] 服务目录</button>
-    <button class="tab" type="button" data-tab="meting">[MUSIC] 音乐设置</button>
-    <button class="tab" type="button" data-tab="emoji">[EMOJI] 表情数据</button>
-    <button class="tab" type="button" data-tab="analytics">[STAT] 调用分析</button>
-    <button class="tab" type="button" data-tab="network">[NET] 网络与代理</button>
-    <button class="tab" type="button" data-tab="security">[SEC] 安全设置</button>
+    <button class="tab active" type="button" data-tab="site">${escapeHtml(tr('admin.panel.tabs.site'))}</button>
+    <button class="tab" type="button" data-tab="services">${escapeHtml(tr('admin.panel.tabs.services'))}</button>
+    <button class="tab" type="button" data-tab="meting">${escapeHtml(tr('admin.panel.tabs.meting'))}</button>
+    <button class="tab" type="button" data-tab="emoji">${escapeHtml(tr('admin.panel.tabs.emoji'))}</button>
+    <button class="tab" type="button" data-tab="extensions">${escapeHtml(tr('admin.panel.tabs.extensions'))}</button>
+    <button class="tab" type="button" data-tab="analytics">${escapeHtml(tr('admin.panel.tabs.analytics'))}</button>
+    <button class="tab" type="button" data-tab="network">${escapeHtml(tr('admin.panel.tabs.network'))}</button>
+    <button class="tab" type="button" data-tab="security">${escapeHtml(tr('admin.panel.tabs.security'))}</button>
   </div>
 
   <div class="panel active" data-panel="site">
     <div class="box">
-      <div class="box-title">[SITE] 站点信息 · data/config/site.json</div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.site.boxTitle'))}</div>
       <form id="site-form">
         <div class="field">
-          <label class="stats-label" for="site-name">站点名称</label>
+          <label class="stats-label" for="site-name">${escapeHtml(tr('admin.panel.site.nameLabel'))}</label>
           <input id="site-name" type="text" maxlength="100" placeholder="Public API Server">
         </div>
         <div class="field">
-          <label class="stats-label" for="site-description">打字机描述（每行一条，首页随机轮播）</label>
+          <label class="stats-label" for="site-description">${escapeHtml(tr('admin.panel.site.descriptionLabel'))}</label>
           <textarea id="site-description" rows="7" spellcheck="false" placeholder="A public API server for everyone."></textarea>
         </div>
         <div class="field">
-          <label class="stats-label" for="site-footer">页脚文案</label>
-          <input id="site-footer" type="text" maxlength="300" placeholder="系统运行良好，欢迎使用！">
+          <label class="stats-label" for="site-footer">${escapeHtml(tr('admin.panel.site.footerLabel'))}</label>
+          <input id="site-footer" type="text" maxlength="300" placeholder="${escapeHtml(tr('admin.panel.site.footerPlaceholder'))}">
         </div>
         <div class="actions">
-          <button class="btn primary" type="submit">保存并生效</button>
+          <button class="btn primary" type="submit">${escapeHtml(tr('admin.panel.site.save'))}</button>
           <span class="msg" id="site-msg"></span>
         </div>
       </form>
@@ -1056,143 +1221,145 @@ const panelView = (options: PanelOptions): string => {
 
   <div class="panel" data-panel="services">
     <div class="box">
-      <div class="box-title">[LIST] 服务目录 · data/config/services.json</div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.services.boxTitle'))}</div>
       <div class="svc-head">
-        <span>名称</span>
-        <span>链接</span>
-        <span>状态</span>
+        <span>${escapeHtml(tr('admin.panel.services.name'))}</span>
+        <span>${escapeHtml(tr('admin.panel.services.url'))}</span>
+        <span>${escapeHtml(tr('admin.panel.services.status'))}</span>
         <span></span>
       </div>
       <div id="services-body"></div>
       <div class="actions">
-        <button class="btn" type="button" id="add-service">+ 添加服务</button>
-        <button class="btn primary" type="button" id="save-services">保存并生效</button>
+        <button class="btn" type="button" id="add-service">${escapeHtml(tr('admin.panel.services.add'))}</button>
+        <button class="btn primary" type="button" id="save-services">${escapeHtml(tr('admin.panel.services.save'))}</button>
         <span class="msg" id="services-msg"></span>
       </div>
-      <div class="hint">* 链接支持 http(s) 或 / 开头的站内路径；状态为 closed 时首页显示红点。</div>
+      <div class="hint">${escapeHtml(tr('admin.panel.services.hint'))}</div>
     </div>
   </div>
 
   <div class="panel" data-panel="meting">
     <div class="box">
-      <div class="box-title">[MUSIC] 音乐设置 · data/config/meting.json</div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.meting.boxTitle'))}</div>
       <div class="field">
-        <label class="stats-label" for="meting-cookie">网易云 Cookie（留空表示不使用）</label>
+        <label class="stats-label" for="meting-cookie">${escapeHtml(tr('admin.panel.meting.cookieLabel'))}</label>
         <textarea id="meting-cookie" rows="7" spellcheck="false" placeholder="MUSIC_U=...; __csrf=..."></textarea>
       </div>
       <div class="actions">
-        <button class="btn primary" type="button" id="save-meting">保存并生效</button>
-        <button class="btn" type="button" id="clear-meting">清除 Cookie</button>
+        <button class="btn primary" type="button" id="save-meting">${escapeHtml(tr('admin.panel.meting.save'))}</button>
+        <button class="btn" type="button" id="clear-meting">${escapeHtml(tr('admin.panel.meting.clear'))}</button>
         <span class="msg" id="meting-msg"></span>
       </div>
-      <div class="hint">* 保存后会立即清理音乐接口缓存；Cookie 属于敏感信息，页面只显示末 4 位，留空表示保持原值。</div>
+      <div class="hint">${escapeHtml(tr('admin.panel.meting.hint'))}</div>
     </div>
   </div>
 
   <div class="panel" data-panel="emoji">
     <div class="box">
-      <div class="box-title">[EMOJI] 接口设置 · data/config/site.json</div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.emoji.baseUrlTitle'))}</div>
       <div class="field">
-        <label class="stats-label" for="emoji-base-url">对外访问地址（留空则按请求域名自动推导）</label>
+        <label class="stats-label" for="emoji-base-url">${escapeHtml(tr('admin.panel.emoji.baseUrlLabel'))}</label>
         <input id="emoji-base-url" type="text" maxlength="500" placeholder="https://api.example.com">
       </div>
       <div class="actions">
-        <button class="btn primary" type="button" id="save-emoji-base-url">保存并生效</button>
+        <button class="btn primary" type="button" id="save-emoji-base-url">${escapeHtml(tr('admin.panel.emoji.baseUrlSave'))}</button>
         <span class="msg" id="emoji-base-url-msg"></span>
       </div>
-      <div class="hint">
-        * 设置后图片表情一律使用该地址前缀（反向代理未传递 X-Forwarded-Proto 时建议显式配置）；<br>
-        留空时按 X-Forwarded-Proto / X-Forwarded-Host / 请求域名推导。
-      </div>
+      <div class="hint">${tr('admin.panel.emoji.baseUrlHint')}</div>
     </div>
     <div class="box">
-      <div class="box-title">[EMOJI] 表情数据 · data/config/emoji.json</div>
-      <div class="notice">
-        OwO 格式：{ "分组名": { "type": "emoticon | emoji | image", "container": [{ "icon": "...", "text": "..." }] } }，兼容 Twikoo / Artalk / Waline。<br>
-        图片表情的 icon 写成 &lt;img src="/static/emoji/&lt;分组目录&gt;/&lt;文件名&gt;"&gt;，接口返回时会按请求域名自动补全为绝对地址。
-      </div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.emoji.dataTitle'))}</div>
+      <div class="notice">${tr('admin.panel.emoji.dataNotice')}</div>
       <div class="field">
-        <label class="stats-label" for="emoji-editor">表情数据（JSON）</label>
+        <label class="stats-label" for="emoji-editor">${escapeHtml(tr('admin.panel.emoji.editorLabel'))}</label>
         <textarea id="emoji-editor" rows="18" spellcheck="false"></textarea>
       </div>
       <div class="actions">
-        <button class="btn" type="button" id="format-emoji">格式化</button>
-        <button class="btn" type="button" id="reload-emoji">重新载入</button>
-        <button class="btn primary" type="button" id="save-emoji">保存并生效</button>
+        <button class="btn" type="button" id="format-emoji">${escapeHtml(tr('admin.panel.emoji.format'))}</button>
+        <button class="btn" type="button" id="reload-emoji">${escapeHtml(tr('admin.panel.emoji.reload'))}</button>
+        <button class="btn primary" type="button" id="save-emoji">${escapeHtml(tr('admin.panel.emoji.save'))}</button>
         <span class="msg" id="emoji-msg"></span>
       </div>
-      <div class="hint">* 保存后会立即清理表情接口缓存；图片文件放在 public/emoji/ 下，通过 /static/emoji/... 访问，详见 /docs/emoji。</div>
+      <div class="hint">${escapeHtml(tr('admin.panel.emoji.hint'))}</div>
+    </div>
+  </div>
+
+  <div class="panel" data-panel="extensions">
+    <div class="box">
+      <div class="box-title">${escapeHtml(tr('admin.panel.extensions.boxTitle'))}</div>
+      <div class="notice">${tr('admin.panel.extensions.notice')}</div>
+      <div id="extensions-body"><div class="hint">${escapeHtml(tr('admin.panel.extensions.loading'))}</div></div>
+      <div class="actions">
+        <button class="btn" type="button" id="refresh-extensions">${escapeHtml(tr('admin.panel.extensions.refresh'))}</button>
+        <button class="btn primary" type="button" id="reload-extensions">${escapeHtml(tr('admin.panel.extensions.reload'))}</button>
+        <span class="msg" id="extensions-msg"></span>
+      </div>
+      <div class="hint">${escapeHtml(tr('admin.panel.extensions.hint'))}</div>
     </div>
   </div>
 
   <div class="panel" data-panel="analytics">
     <div class="box">
-      <div class="box-title">[STAT] 调用分析 · data/stats</div>
-      <div class="notice">
-        统计范围：音乐 / 头像 / 表情接口（不含后台页面、静态资源与首页）。<br>
-        按日趋势基于历史累计数据，端点分布自本版本上线后开始累积，最多保留 90 天。
-      </div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.analytics.boxTitle'))}</div>
+      <div class="notice">${tr('admin.panel.analytics.notice')}</div>
       <div class="stat-cards">
         <div class="stat-card">
-          <div class="stat-card-label">今日调用</div>
+          <div class="stat-card-label">${escapeHtml(tr('admin.panel.analytics.today'))}</div>
           <div class="stat-card-value" id="stat-today">-</div>
         </div>
         <div class="stat-card">
-          <div class="stat-card-label">累计调用</div>
+          <div class="stat-card-label">${escapeHtml(tr('admin.panel.analytics.total'))}</div>
           <div class="stat-card-value" id="stat-total">-</div>
         </div>
         <div class="stat-card">
-          <div class="stat-card-label">近一分钟</div>
+          <div class="stat-card-label">${escapeHtml(tr('admin.panel.analytics.lastMinute'))}</div>
           <div class="stat-card-value" id="stat-qps">-</div>
         </div>
         <div class="stat-card">
-          <div class="stat-card-label">运行时长</div>
+          <div class="stat-card-label">${escapeHtml(tr('admin.panel.analytics.uptime'))}</div>
           <div class="stat-card-value" id="stat-uptime">-</div>
         </div>
       </div>
       <div class="actions">
-        <span class="stats-label">统计区间</span>
-        <button class="btn range" type="button" data-days="7">近 7 天</button>
-        <button class="btn range active" type="button" data-days="30">近 30 天</button>
-        <button class="btn range" type="button" data-days="90">近 90 天</button>
-        <button class="btn" type="button" id="refresh-analytics">刷新</button>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.analytics.rangeLabel'))}</span>
+        <button class="btn range" type="button" data-days="7">${escapeHtml(tr('admin.panel.analytics.range7'))}</button>
+        <button class="btn range active" type="button" data-days="30">${escapeHtml(tr('admin.panel.analytics.range30'))}</button>
+        <button class="btn range" type="button" data-days="90">${escapeHtml(tr('admin.panel.analytics.range90'))}</button>
+        <button class="btn" type="button" id="refresh-analytics">${escapeHtml(tr('admin.panel.analytics.refresh'))}</button>
         <span class="msg" id="analytics-msg"></span>
       </div>
       <div class="field">
-        <span class="stats-label">按日调用趋势</span>
-        <div class="chart" id="trend-chart"><div class="chart-empty">点击「[STAT] 调用分析」加载数据</div></div>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.analytics.trend'))}</span>
+        <div class="chart" id="trend-chart"><div class="chart-empty">${escapeHtml(tr('admin.panel.analytics.chartEmpty'))}</div></div>
       </div>
       <div class="field">
-        <span class="stats-label">端点分布</span>
-        <div id="endpoint-chart"><div class="chart-empty">点击「[STAT] 调用分析」加载数据</div></div>
+        <span class="stats-label">${escapeHtml(tr('admin.panel.analytics.endpoints'))}</span>
+        <div id="endpoint-chart"><div class="chart-empty">${escapeHtml(tr('admin.panel.analytics.chartEmpty'))}</div></div>
       </div>
-      <div class="hint">* 调用量每 5 秒落盘一次，重启服务不会丢失已落盘数据；近一分钟 QPS 为内存实时值，重启后从 0 重新累积。</div>
+      <div class="hint">${escapeHtml(tr('admin.panel.analytics.hint'))}</div>
     </div>
   </div>
 
   <div class="panel" data-panel="network">
     <div class="box">
-      <div class="box-title">[NET] 网络与代理 · 环境变量（只读）</div>
-      <div class="notice">
-        这些值决定客户端 IP 与对外地址的信任边界，只能在 <b>.env</b> / <b>docker-compose.yml</b> / 部署环境中修改，修改后需重启服务。<br>
-        面板不提供写接口，避免误改或把后台配置变成绕过限流的入口。
-      </div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.network.boxTitle'))}</div>
+      <div class="notice">${tr('admin.panel.network.notice')}</div>
       ${networkWarnings}
       ${networkRows}
-      <div class="hint">* 反向代理部署建议：<b>TRUST_PROXY=true</b>、<b>TRUSTED_PROXIES=127.0.0.1</b>、<b>PUBLIC_ORIGIN=https://你的域名</b>；直接暴露公网时保持 TRUST_PROXY 关闭。</div>
+      <div class="hint">${tr('admin.panel.network.hint')}</div>
     </div>
   </div>
 
   <div class="panel" data-panel="security">
     <div class="box">
-      <div class="box-title">[SEC] 安全设置</div>
+      <div class="box-title">${escapeHtml(tr('admin.panel.security.boxTitle'))}</div>
       ${securityBody}
       <hr>
       <div class="actions">
-        <button class="btn" type="button" id="clear-cache">清理接口缓存</button>
+        <button class="btn" type="button" id="clear-cache">${escapeHtml(tr('admin.panel.security.clearCache'))}</button>
         <span class="msg" id="cache-msg"></span>
       </div>
-      <div class="hint">* 修改音乐 Cookie 后如果数据未更新，可手动清理缓存。</div>
+      <div class="hint">${escapeHtml(tr('admin.panel.security.clearCacheHint'))}</div>
     </div>
   </div>
 
@@ -1201,8 +1368,10 @@ const panelView = (options: PanelOptions): string => {
 };
 
 export const adminPage = async (c: Context) => {
+  const currentLocale = resolveRequestLocale(c);
+  const tr = currentLocale.t;
   const siteConfig = loadSiteConfig();
-  const siteName = escapeHtml(siteConfig.siteName || 'Public API Server');
+  const siteName = escapeHtml(siteConfig.siteName || tr('admin.defaultSiteName'));
   const passwordSource = getPasswordSource();
 
   // 管理后台页面不缓存
@@ -1212,7 +1381,7 @@ export const adminPage = async (c: Context) => {
     const stats = await getStats();
     const system = getSystemInfo();
 
-    return c.html(pageShell(`[ADMIN] ${siteName}`, panelView({
+    return c.html(pageShell(c, currentLocale, tr('admin.titles.admin', { site: siteName }), panelView({
       site: {
         siteName: siteConfig.siteName,
         description: siteConfig.description,
@@ -1228,18 +1397,36 @@ export const adminPage = async (c: Context) => {
       stats,
       system: { osName: system.osName, nodeVersion: system.nodeVersion },
       network: getNetworkInfo(),
-    }), PANEL_SCRIPT));
+    }, tr), PANEL_SCRIPT));
   }
 
   if (passwordSource === 'unset') {
     if (canUseSetupPage(c)) {
       // 确保随机令牌已生成并打印到日志，管理员需要它才能完成初始化
       getSetupToken();
-      return c.html(pageShell(`[SETUP] ${siteName}`, setupView(siteName), SETUP_SCRIPT));
+      return c.html(pageShell(
+        c,
+        currentLocale,
+        tr('admin.titles.setup', { site: siteName }),
+        setupView(siteName, tr),
+        SETUP_SCRIPT
+      ));
     }
 
-    return c.html(pageShell(`[SETUP] ${siteName}`, setupBlockedView(siteName), ''));
+    return c.html(pageShell(
+      c,
+      currentLocale,
+      tr('admin.titles.setup', { site: siteName }),
+      setupBlockedView(siteName, tr),
+      ''
+    ));
   }
 
-  return c.html(pageShell(`[ADMIN] ${siteName}`, loginView(siteName, getLoginLockStatus(c).retryAfterSeconds), LOGIN_SCRIPT));
+  return c.html(pageShell(
+    c,
+    currentLocale,
+    tr('admin.titles.admin', { site: siteName }),
+    loginView(siteName, getLoginLockStatus(c).retryAfterSeconds, tr),
+    LOGIN_SCRIPT
+  ));
 };

@@ -148,6 +148,8 @@ export const clearResponseCache = (namespace?: string): number => {
     if (cache) {
       size = cache.size;
       cache.clear();
+      // 删除命名空间映射，让后续重建的中间件按新的 max/ttl 创建缓存实例
+      caches.delete(namespace);
     }
   } else {
     for (const cache of caches.values()) {

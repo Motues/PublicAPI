@@ -96,7 +96,8 @@ export const shutdownStats = async (): Promise<void> => {
   }
 };
 
-export const counterMiddleware = async (c: Context, next: Next) => {
+/** 记录一次公开接口调用（端点名称可由调用方指定） */
+const recordHit = (c: Context, endpoint: string): void => {
   const today = dateKey();
 
   totalCount++;
@@ -105,7 +106,6 @@ export const counterMiddleware = async (c: Context, next: Next) => {
   }
   dailyStats[today]++;
 
-  const endpoint = endpointFromPath(new URL(c.req.url).pathname);
   if (!endpointStats[today]) {
     endpointStats[today] = {};
   }
@@ -121,9 +121,22 @@ export const counterMiddleware = async (c: Context, next: Next) => {
     today: dailyStats[today],
     endpoint,
   });
-
-  await next();
 };
+
+/**
+ * 创建调用统计中间件。
+ * @param endpointName 端点名称（扩展/内置接口用扩展 id）；不传时沿用按请求路径首段解析
+ */
+export const createCounterMiddleware = (endpointName?: string) => {
+  return async (c: Context, next: Next) => {
+    const endpoint = endpointName || endpointFromPath(new URL(c.req.url).pathname);
+    recordHit(c, endpoint);
+    await next();
+  };
+};
+
+/** 默认按请求路径首段解析端点名称的计数中间件 */
+export const counterMiddleware = createCounterMiddleware();
 
 export const getStats = async () => {
   const today = dateKey();

@@ -10,6 +10,7 @@ import { config } from './config.js';
 import { atomicWriteFile } from './atomicFile.js';
 import { CONFIG_DIR } from './paths.js';
 import { logger } from './logger.js';
+import { getRequestLocale } from '../i18n/http.js';
 
 /**
  * 管理后台认证与安全工具
@@ -626,13 +627,14 @@ const normalizeHostHeader = (value: string | undefined): string => {
  */
 export const requireSameOrigin = async (c: Context, next: Next) => {
   const method = c.req.method.toUpperCase();
+  const tr = getRequestLocale(c).t;
 
   if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
     const origin = c.req.header('origin');
 
     if (origin === 'null') {
       logger.warn('Rejected admin request with null origin', 'Admin');
-      return c.json({ error: '跨站请求已被拒绝' }, 403);
+      return c.json({ error: tr('api.crossSiteRejected') }, 403);
     }
 
     if (origin) {
@@ -660,12 +662,12 @@ export const requireSameOrigin = async (c: Context, next: Next) => {
 
       if (originHost === '' || !expectedHosts.has(originHost)) {
         logger.warn(`Rejected admin request from cross origin: ${origin}`, 'Admin');
-        return c.json({ error: '跨站请求已被拒绝' }, 403);
+        return c.json({ error: tr('api.crossSiteRejected') }, 403);
       }
     }
 
     if (c.req.header('x-admin-request') !== '1') {
-      return c.json({ error: '缺少 X-Admin-Request 请求头' }, 403);
+      return c.json({ error: tr('api.missingAdminHeader') }, 403);
     }
   }
 
@@ -677,7 +679,7 @@ export const requireSameOrigin = async (c: Context, next: Next) => {
  */
 export const requireAdminAuth = async (c: Context, next: Next) => {
   if (!isAuthenticated(c)) {
-    return c.json({ error: '未登录或会话已过期', authenticated: false }, 401);
+    return c.json({ error: getRequestLocale(c).t('api.unauthorized'), authenticated: false }, 401);
   }
 
   await next();
