@@ -19,9 +19,9 @@
     "@hono/node-server": "^1.19.12",
     "boring-avatars": "^2.0.4",
     "dotenv": "^17.4.1",
-    "hono": "^4.12.10",
+    "hono": "^4.13.27",
     "lru-cache": "^11.3.5",
-    "marked": "^18.0.0",
+    "marked": "^18.4.2",
     "node-persist": "^4.0.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
