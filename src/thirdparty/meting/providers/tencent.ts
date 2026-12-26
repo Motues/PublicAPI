@@ -6,8 +6,8 @@ import type { ApiConfig, MetingLike, SearchOption } from './base.js';
  *
  * 搜索、歌曲详情、专辑、歌手、歌单、歌词、播放地址全部走 musicu。
  *
- * 注意：u.y.qq.com 的搜索接口会返回风控错误 `code=2001`，
- * 而同一网关的 u6.y.qq.com 正常，因此默认使用 u6，失败时再换 u 重试。
+ * 注意：旧版 `DoSearchForQQMusicDesktop` 的 GET 请求在当前网关会被风控
+ * （`code=2001`），已改用 `DoSearchForQQMusicMobile`；默认使用 u6，失败时再换 u 重试。
  */
 const MUSICU_HOSTS = ['u6.y.qq.com', 'u.y.qq.com'];
 const MUSICU_URL = `https://${MUSICU_HOSTS[0]}/cgi-bin/musicu.fcg`;
@@ -24,20 +24,9 @@ const MUSICU_COMM = {
 };
 
 /**
- * musicu 搜索被风控（code 2001）后的冷却截止时间，
- * 期间直接使用旧搜索接口，避免每次请求都先撞一次风控
- */
-let musicuSearchBlockedUntil = 0;
-
-/**
  * 腾讯音乐平台提供者
  */
 export default class TencentProvider extends BaseProvider {
-  /**
-   * 最近一次搜索参数，用于 musicu 搜索被风控时回退到旧接口
-   */
-  private lastSearch: { keyword: string; option: SearchOption } | null = null;
-
   constructor(meting: any) {
     super(meting);
     this.name = 'tencent';
@@ -82,21 +71,14 @@ export default class TencentProvider extends BaseProvider {
 
   /**
    * 搜索歌曲
-   * 默认走 u6.y.qq.com（u.y.qq.com 的搜索目前会返回风控 2001），
-   * 两个 u 网关都失败时回退到 c.y.qq.com
+   * 旧版桌面搜索 `DoSearchForQQMusicDesktop` 的 GET 请求会返回 code=2001 风控，
+   * 改为移动搜索 `DoSearchForQQMusicMobile`，结果位于 `req_0.data.body.item_song`。
    */
   search(keyword: string, option: SearchOption = {}): ApiConfig {
-    this.lastSearch = { keyword, option };
-
-    // musicu 搜索被风控期间，直接走旧接口，避免每次多一次无效请求
-    if (Date.now() < musicuSearchBlockedUntil) {
-      return this.legacySearch(keyword, option);
-    }
-
     return this.musicu(
       {
         module: 'music.search.SearchCgiService',
-        method: 'DoSearchForQQMusicDesktop',
+        method: 'DoSearchForQQMusicMobile',
         param: {
           query: keyword,
           page_num: option.page || 1,
@@ -104,25 +86,8 @@ export default class TencentProvider extends BaseProvider {
           search_type: 0
         }
       },
-      { format: 'req_0.data.body.song.list' }
+      { format: 'req_0.data.body.item_song' }
     );
-  }
-
-  /**
-   * 旧版搜索接口（musicu 搜索被风控时的兜底）
-   */
-  legacySearch(keyword: string, option: SearchOption = {}): ApiConfig {
-    return {
-      method: 'GET',
-      url: 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp',
-      body: {
-        format: 'json',
-        p: option.page || 1,
-        n: option.limit || 30,
-        w: keyword
-      },
-      format: 'data.song.list'
-    };
   }
 
   /**
@@ -160,27 +125,15 @@ export default class TencentProvider extends BaseProvider {
   }
 
   /**
-   * 执行请求：
-   * 1. musicu 失败（网络错误 / 风控 2001）时换 u 域名重试一次
-   * 2. 搜索仍为空时回退到 c.y.qq.com，并冷却 10 分钟
+   * 执行请求：musicu 失败（网络错误 / 风控 2001）时换另一个域名重试一次
    */
   async executeRequest(api: ApiConfig, meting: MetingLike): Promise<string> {
-    const isSearch = api.format === 'req_0.data.body.song.list';
     const isMusicu = api.url.includes('/cgi-bin/musicu.fcg');
 
     let result = await this.runRequest(api, meting);
 
     if (isMusicu && this.musicuBlocked(meting.raw)) {
       result = await this.runRequest(this.withHost(api, this.alternateHost(api.url)), meting);
-    }
-
-    if (isSearch && result === '[]' && this.lastSearch) {
-      // 两个 u 网关都被风控时，10 分钟内直接走旧接口
-      if (this.musicuBlocked(meting.raw)) {
-        musicuSearchBlockedUntil = Date.now() + 10 * 60 * 1000;
-      }
-
-      return super.executeRequest(this.legacySearch(this.lastSearch.keyword, this.lastSearch.option), meting);
     }
 
     return result;
@@ -310,12 +263,14 @@ export default class TencentProvider extends BaseProvider {
     const album = data.album && data.album.title !== undefined
       ? data.album.title
       : (data.albumname || '');
+    const cleanText = (value: unknown): string =>
+      this.decodeHtmlEntities(String(value ?? '').replace(/<\/?em>/gi, '')).trim();
 
     const result: any = {
       id: mid,
-      name: data.songname || data.name,
+      name: cleanText(data.songname || data.name),
       artist: [],
-      album: String(album || '').trim(),
+      album: cleanText(album),
       pic_id: (data.album && data.album.mid) || data.albummid,
       url_id: mid,
       lyric_id: mid,
@@ -323,7 +278,7 @@ export default class TencentProvider extends BaseProvider {
     };
 
     (data.singer || []).forEach((singer: any) => {
-      result.artist.push(singer.name);
+      result.artist.push(cleanText(singer.name));
     });
 
     return result;
