@@ -62,7 +62,7 @@ These are read at startup and do not support hot reload.
 | `DATA_DIR` | Configuration and session data directory | `./data` |
 | `PUBLIC_DIR` | Static assets directory | `./public` |
 | `LOG_LEVEL` | Log level: `debug` / `info` / `warn` / `error` | `info` |
-| `LOG_ACCESS_HOST` | Whether access logs include the request host (`Host`, falling back to `X-Forwarded-Host` when missing). Access logs are disabled when both `LOG_ACCESS_HOST` and `LOG_ACCESS_IP` are off. | Off |
+| `LOG_ACCESS_HOST` | Whether access logs include domains: `host=` is the request host (`Host`, falling back to `X-Forwarded-Host` when missing), and `from=` is the requesting website domain (`Origin`, falling back to `Referer`, or `-` when neither is present). Access logs are disabled when both `LOG_ACCESS_HOST` and `LOG_ACCESS_IP` are off. | Off |
 | `LOG_ACCESS_IP` | Whether access logs include the client IP (affected by `TRUST_PROXY` / `TRUST_CLOUDFLARE`). Access logs are disabled when both `LOG_ACCESS_HOST` and `LOG_ACCESS_IP` are off. | Off |
 | `ALLOW_ORIGIN` | Origins allowed to access public APIs via CORS, comma-separated. Empty or `*` allows all origins; if configured but all entries are invalid, all origins are denied. Public APIs do not use cookies. | Empty |
 | `MUSIC` | Set to `open` to enable the Music API | Off |
@@ -83,7 +83,7 @@ These are read at startup and do not support hot reload.
 
 > When deployed behind a reverse proxy such as Nginx, Caddy, or Cloudflare, you must set `TRUST_PROXY=true`; otherwise all requests share the rate-limit quota of the proxy's socket IP. Also set `TRUSTED_PROXIES` (e.g. `127.0.0.1`) and `PUBLIC_ORIGIN`. When directly exposed to the internet, keep `TRUST_PROXY` off so that no client can bypass rate limits or login lockouts by forging `X-Forwarded-For`.
 
-> Access logs are off by default. After enabling `LOG_ACCESS_HOST` and/or `LOG_ACCESS_IP`, public APIs output one line per request, for example `[Access] GET /emoji/owo.json 200 3ms host=api.example.com ip=1.2.3.4`, containing only the enabled fields. Access logs do not include `/admin`, static assets, or health checks.
+> Access logs are off by default. After enabling `LOG_ACCESS_HOST` and/or `LOG_ACCESS_IP`, public APIs output one line per request, for example `[Access] GET /emoji/owo.json 200 3ms host=api.example.com from=blog.example.com ip=1.2.3.4`, containing only the enabled fields. `from=` comes from the browser's `Origin` / `Referer` headers; if the client strips them (for example `Referrer-Policy: no-referrer` or a server-side request), it shows `-`. Access logs do not include `/admin`, static assets, or health checks.
 
 ## Admin Dashboard
 

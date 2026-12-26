@@ -26,9 +26,30 @@ const getRequestHost = (c: Context): string => {
   }
 };
 
+/** 发起请求的来源域名：优先 Origin（跨域请求），缺失时回退 Referer；仅保留 http(s) 的 host */
+const getRequestSource = (c: Context): string => {
+  for (const name of ['origin', 'referer'] as const) {
+    const raw = c.req.header(name)?.trim();
+    if (!raw) {
+      continue;
+    }
+
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.host;
+      }
+    } catch {
+      // Origin: null 或非法 URL，继续尝试下一个头
+    }
+  }
+
+  return '';
+};
+
 /** 访问日志开关 */
 export interface AccessLogOptions {
-  /** 是否附带访问域名（Host） */
+  /** 是否附带访问域名（请求 Host 与来源域名 from） */
   logHost?: boolean;
   /** 是否附带客户端 IP（受 TRUST_PROXY 配置影响） */
   logIp?: boolean;
@@ -38,6 +59,7 @@ export interface AccessLogOptions {
  * 创建访问日志中间件
  *
  * 逐条记录公开接口的「方法 + 路径 + 状态码 + 耗时」，并按开关附带访问域名与客户端 IP。
+ * 打开域名开关时同时输出请求 Host（host=）与发起请求的来源域名（from=，来自 Origin/Referer）。
  * 默认取环境变量 LOG_ACCESS_HOST / LOG_ACCESS_IP（两者都关闭时只会输出基础行，
  * 因此调用方应在任一开关打开时才挂载）。
  * @param options 覆盖项，主要用于测试或调用方自定义
@@ -67,6 +89,7 @@ export const createAccessLogMiddleware = (options: AccessLogOptions = {}) => {
 
       if (logHost) {
         parts.push(`host=${sanitizeForLog(getRequestHost(c)) || '-'}`);
+        parts.push(`from=${sanitizeForLog(getRequestSource(c)) || '-'}`);
       }
       if (logIp) {
         parts.push(`ip=${sanitizeForLog(canonicalIP(getClientIP(c))) || '-'}`);

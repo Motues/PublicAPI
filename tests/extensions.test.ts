@@ -28,6 +28,7 @@ const { ExtensionManager, extensionManager } = await import('../src/extensions/m
 const { createExtensionDispatchMiddleware } = await import('../src/extensions/runtime.ts');
 const { createApp } = await import('../src/app.ts');
 const { getAnalytics, shutdownStats } = await import('../src/utils/middleware/counter.ts');
+const { getClientIP } = await import('../src/utils/ip.ts');
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -479,6 +480,22 @@ test('管理后台扩展接口鉴权、状态查询与手动重载', async () =>
 
   const extensionResponse = await app.request('/hello/ping');
   assert.equal(extensionResponse.status, 200);
+});
+
+test('扩展分发保留 socket 环境以便识别客户端 IP', async () => {
+  const sub = new Hono();
+  sub.get('/whoami', (c) => c.json({ ip: getClientIP(c) }));
+
+  const app = new Hono();
+  app.use('*', createExtensionDispatchMiddleware({
+    match: (path) => (path === '/whoami' ? { app: sub } : undefined),
+  }));
+
+  const res = await app.fetch(new Request('http://example.test/whoami'), {
+    incoming: { socket: { remoteAddress: '203.0.113.9', remotePort: 12345, remoteFamily: 'IPv4' } },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ip: '203.0.113.9' });
 });
 
 after(async () => {

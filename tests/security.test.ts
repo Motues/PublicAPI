@@ -142,6 +142,17 @@ test('访问日志按开关输出域名且不输出未开启的 IP', async () =>
     ipApp.use('*', createAccessLogMiddleware({ logHost: false, logIp: true }));
     ipApp.get('/ip', (c) => c.text('ok'));
     assert.equal((await ipApp.request('/ip')).status, 200);
+
+    const originApp = new Hono();
+    originApp.use('*', createAccessLogMiddleware({ logHost: true, logIp: false }));
+    originApp.get('/origin', (c) => c.text('ok'));
+    originApp.get('/referer', (c) => c.text('ok'));
+    assert.equal((await originApp.request('/origin', {
+      headers: { host: 'api.example.com', origin: 'https://blog.example.com', referer: 'https://ignored.example.com/post' },
+    })).status, 200);
+    assert.equal((await originApp.request('/referer', {
+      headers: { host: 'api.example.com', origin: 'null', referer: 'https://blog.example.com/post/1?x=1' },
+    })).status, 200);
   } finally {
     logger.info = originalInfo;
   }
@@ -149,12 +160,23 @@ test('访问日志按开关输出域名且不输出未开启的 IP', async () =>
   const demoLine = lines.find((line) => line.startsWith('GET /demo 200 '));
   assert.equal(demoLine !== undefined, true);
   assert.equal(demoLine!.includes('host=api.example.com'), true);
+  assert.equal(demoLine!.includes('from=-'), true);
   assert.equal(demoLine!.includes('ip='), false);
 
   const ipLine = lines.find((line) => line.startsWith('GET /ip 200 '));
   assert.equal(ipLine !== undefined, true);
   assert.equal(ipLine!.includes('ip='), true);
   assert.equal(ipLine!.includes('host='), false);
+  assert.equal(ipLine!.includes('from='), false);
+
+  const originLine = lines.find((line) => line.startsWith('GET /origin 200 '));
+  assert.equal(originLine !== undefined, true);
+  assert.equal(originLine!.includes('from=blog.example.com'), true);
+  assert.equal(originLine!.includes('ignored.example.com'), false);
+
+  const refererLine = lines.find((line) => line.startsWith('GET /referer 200 '));
+  assert.equal(refererLine !== undefined, true);
+  assert.equal(refererLine!.includes('from=blog.example.com'), true);
 });
 
 test('访问日志开关读取环境变量', () => {

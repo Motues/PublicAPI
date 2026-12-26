@@ -50,7 +50,7 @@ export const config = {
   allowAllOrigins: rawAllowedOrigins.length === 0 || rawAllowedOrigins.includes('*'),
 
   /**
-   * 访问日志：是否附带访问域名（Host）。
+   * 访问日志：是否附带访问域名（请求 Host 与来源域名 from）。
    *
    * 与 LOG_ACCESS_IP 都关闭（默认）时不输出访问日志；打开任意一个即记录公开接口请求，
    * 且只包含已打开的字段，便于在不记录 IP 的前提下观察域名分布。

@@ -164,7 +164,7 @@ export const buildExtensionApp = (options: ExtensionRuntimeOptions): Hono => {
 
 /** 扩展分发中间件需要的最小注册表接口 */
 export interface ExtensionDispatcher {
-  match(path: string): { app: { fetch(request: Request): Response | Promise<Response> } } | undefined;
+  match(path: string): { app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } } | undefined;
 }
 
 /**
@@ -178,6 +178,8 @@ export const createExtensionDispatchMiddleware = (dispatcher: ExtensionDispatche
       await next();
       return;
     }
-    return entry.app.fetch(c.req.raw);
+    // 透传底层连接的 env（incoming/outgoing），否则子应用里的 getConnInfo() 取不到 socket 地址，
+    // 访问日志/限流/扩展 clientIP 都会退化成 Unknown。
+    return entry.app.fetch(c.req.raw, c.env);
   };
 };
